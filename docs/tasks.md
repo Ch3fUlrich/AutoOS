@@ -58,7 +58,6 @@ their contemporary names.
 
 | Surface | Shows sessions/tasks? | Verdict |
 |---|---|---|
-| OpenHands `:3000` | current sandbox conversation only, no task queue | run UI, not a tracker |
 | `opencode serve :4096` | session list (`/api/sessions`, auth-required) | partial — sessions, not DONE-state |
 | AutoOS `--serve :8777` | `/api/state` + `/api/log` progress while running | partial — live, not durable |
 | This file | Running / Queued / Done + owner + DONE-criteria | the ledger — git history is the audit trail |

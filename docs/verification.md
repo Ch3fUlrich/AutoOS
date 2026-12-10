@@ -7,7 +7,7 @@ that was not exercised.
 ```
 Machine   HP ENVY x360 · Windows 11 · Docker Desktop 4.73
 Gateway   OmniRoute 3.8.50 · :20128
-Clients   opencode 2.0.11 (@opencode/cli) · OpenHands docker.openhands.dev
+Clients   opencode 2.0.11 (@opencode/cli)
 Date      2026-09-20
 ```
 
@@ -73,40 +73,13 @@ block ("Omitted native setting that cannot be represented in V1") and then
 fails with `ProviderModelNotFoundError`. The catalog now installs
 `@opencode/cli` (V2) for this reason — see docs/models.md.
 
-## OpenHands
-
-- Image pulled through the AutoOS pipeline: `setup.ps1 -Only openhands -Yes`
-  (the catalog component, not a hand-typed docker command).
-- `docker.openhands.dev/openhands/openhands:latest` runs, the web UI answers
-  on <http://localhost:3000>, and the app pulls its own agent-server image on
-  first conversation (currently `ghcr.io/openhands/agent-server`,
-  `1.36.0-python`).
-- LLM wiring: V1 configures the model in **Settings → LLM → Add LLM Profile
-  → Advanced**, not from the `LLM_*` env vars alone. The profile used here is
-  `openai_tier1`: model `openai/tier1`, base URL
-  `http://host.docker.internal:20128/v1`, OmniRoute client key. (The `openai/`
-  prefix is the LiteLLM transport selector; without it: "LLM Provider NOT
-  provided".)
-- **End-to-end proven 2026-09-20**: new conversation → sandbox booted
-  healthy → message "Reply with exactly the two words: sandbox ok" sent via
-  the chat box → agent replied "sandbox ok", served through `tier1`.
-- Regression found and fixed the same day: the test container had been
-  created with stale `AGENT_SERVER_IMAGE_REPOSITORY/TAG=1.26.0` pins from an
-  earlier `start-stack` revision, which the app/sandbox combination rejected
-  ("Sandbox entered error state"). Fix: no pins — the app resolves the
-  agent-server image itself. `start-stack.*` no longer sets them.
-- `configuration/openhands/config.toml` mirrors those models for the
-  V0/dev path.
-
 ## Known issues found by testing (and their state)
 
 | Issue | State |
 |---|---|
 | Groq + Cerebras answer Cloudflare `error 1010` to Node's default UA | **Fixed** by `apply` setting `providerSpecificData.customUserAgent` per connection |
-| OpenHands sandbox "error state" on every conversation | **Fixed 2026-09-20**: stale `AGENT_SERVER_IMAGE_*=1.26.0` pins in the test container env; recreated without pins, sandbox boots healthy, message round-trip proven |
 | `/v1/models` returns 401 for a normal client key in OmniRoute 3.8.50 | Open upstream; `apply` warns and skips catalog filtering, `--probe` is the real check |
 | `muse-code` (Meta direct) 502s in 3.8.50 (`Cannot read properties of undefined`) | Open upstream; connection deactivated 2026-09-21, mapping removed from `apply.*` 2026-09-23 (openrouter-first), spark goes via OpenRouter/Zen contributor meanwhile |
-| OpenHands sandbox sometimes reports "error state" while the first agent-server image is still downloading | Retry after the pull completes; the sandbox itself comes up healthy |
 | Cloudflare Workers AI needs the Account ID before it can serve | Not in any tier until configured in the dashboard |
 | Zen free promo 500 at peak / Zen paid 402 without balance | Chain-hop design absorbs both |
 | `gemini-3.7-flash` cooling-down shown inside opencode | NOT a combo: call-log 2026-09-22 shows `comboName: None`, a real 1.2 MB / 1935-message body, `requestedModel: gemini/gemini-3.7-flash`, and the gemini free-tier 429 (`free_tier_input_token_count, limit: 250000`). A session had that direct model picked, bypassing every combo and its fallbacks. Repo references only `gemini-3.8-flash` in `tier2`; re-select a combo (`omniroute/tier2`) |
@@ -117,14 +90,10 @@ fails with `ProviderModelNotFoundError`. The catalog now installs
 - Bare `tier2` from a plain OpenAI client: answers (combo resolves).
 - `openai/tier2` from the same bare client: **401** (the gateway reads
   `openai/` as a provider hop, not a combo name).
-- `openai/tier1` from OpenHands: round-trips (proven 2026-09-20, sandbox ok).
 
-Conclusion: the `openai/` prefix OpenHands requires is stripped by the
-OpenHands/litellm client stack before the HTTP call — the wire always
-carries the bare tier name. OpenHands fallback profiles (`litellm-tier*`
-on `:4000`) therefore use `openai/tierN` models against the proxy's
-`(plain) tierN` model_names, the same shape as the proven gateway path.
-No proxy-side alias is needed.
+Conclusion: a client that needs the `openai/` prefix as a LiteLLM transport
+selector strips it before the HTTP call — the wire always carries the bare
+tier name. No proxy-side alias is needed.
 
 ## The "gemini-3.7-flash is cooling down" incident — full chain (2026-09-22)
 
@@ -214,21 +183,4 @@ opencode run --model omniroute/l3-driver "Reply with exactly: ack"
 
 ```powershell
 .\configuration\omniroute\apply.ps1 -Probe
-.\configuration\start-stack.ps1 -App openhands   # then configure the profile once
 ```
-
-## OpenHands Agent Canvas verdict (2026-09-20, no switch)
-
-Agent Canvas is real and is the current upstream direction: the
-`OpenHands/OpenHands` repo README is now Agent Canvas branding, with
-`@openhands/agent-canvas` on npm (v1.20.0 verified) and
-`ghcr.io/openhands/agent-canvas` (amd64 + arm64 verified via manifest).
-It serves on port **8000** (`/canvas` for the docker image), needs
-`PROJECTS_PATH` + `~/.openhands` mounts, and is labelled beta.
-
-Verdict: **stay on `docker.openhands.dev/openhands/openhands:latest` (:3000)
-for now.** The current path is verified end to end today (sandbox boots,
-message round-trips through `tier1`); Canvas is a different app surface
-(multi-backend control center, not a drop-in) and would need its own
-LLM-profile wiring proof before it replaces anything. Re-evaluate when
-Canvas leaves beta or the `:3000` image is retired.

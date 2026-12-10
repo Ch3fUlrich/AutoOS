@@ -250,22 +250,13 @@ content in docs.
 Loading per agent: opencode reads `.agents/skills` as project-compat source
 natively; Claude Code reads `.claude/skills` — the `agent-skill-links` component
 links each skill there (`link_skill_dirs` is the one link rule: absent → linked,
-an AutoOS link that dangles → repointed, anything of yours → kept). OpenHands
-(SDK 1.36) reads
-the workspace's `.agents/skills/*/SKILL.md` natively and user skills from
-`~/.agents/skills` and `~/.openhands/skills` (`agent_context.load_user_skills`,
-which the installers write as true); the profiles carry no skills path. The
-installers mirror each repo skill into `~/.openhands/skills` as its own link.
-A link is repointed only when it dangles and ends in `.agents/skills/<name>` for
+an AutoOS link that dangles → repointed, anything of yours → kept). A link is
+repointed only when it dangles and ends in `.agents/skills/<name>` for
 that skill (the shape the installers create, so a moved checkout is repaired);
 everything else is kept as it is — a directory or file of yours, a live link
 of yours (even one into this repo's `.agents`), a dangling link of any other
 shape — and a whole-dir symlink from the old layout is left with one warning.
-That reaches native OpenHands (host CLI, Windows) only: a
-Docker sandbox runs with the image's own `HOME`
-(`/home/<container-user>`) and gets no host `~/.openhands`
-(only the app container mounts it), so its agent sees just the workspace
-`.agents/skills` inside the mounted code tree. A skill that loads nowhere is a
+A skill that loads nowhere is a
 defect — the suites assert the wiring, not just the files.
 
 | client | user-scope skills dir it reads | linked by the installers |
@@ -274,7 +265,6 @@ defect — the suites assert the wiring, not just the files.
 | Antigravity (agy) | `~/.gemini/config/skills` | yes |
 | gemini, qoder, qwen | `~/.agents/skills` (qwen also `~/.qwen/skills`) | yes, `~/.agents/skills` |
 | codex | `~/.codex/skills` | yes, only when `~/.codex` exists or `codex` is on PATH |
-| OpenHands | `~/.agents/skills`, `~/.openhands/skills` | yes |
 | opencode | project `.agents/skills` | not needed |
 
 Measured 2026-09-27 (`logs/handoff-sessions/20260925/status/L1-backlog.spike-c5-skills-dirs.md`).

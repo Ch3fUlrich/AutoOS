@@ -75,8 +75,8 @@ Full walkthrough and limits: [Browser UI](docs/web-ui.md).
 
 ### AI agents and model routing
 
-Every agent installed here — OpenCode, Neovim + sidekick,
-OpenHands — talks to one local router (OmniRoute on `127.0.0.1:20128`), with
+Every agent installed here — OpenCode, Neovim + sidekick —
+talks to one local router (OmniRoute on `127.0.0.1:20128`), with
 LiteLLM on `:4000` as a manual fallback. Free legs go first; the `tierN-clean`
 twins are the paid-only, no-training chains for sensitive data.
 
@@ -104,7 +104,6 @@ Tiers, fallback trees, per-app start commands and provider quirks:
 | [Combos evaluation — refreshed 2026-09-30](docs/models-proposed.md) | Which combos stay, go, or merge? **Operator decision sheet — gateway apply pending (OS-32).** |
 | [API keys](docs/api-keys.md) | Where does each key come from, and what does it cost? |
 | [Logins and secrets](docs/web-services.md#logins-and-secrets) | Where does each password/key live, and how do I change it? |
-| [OpenHands Agent Canvas](docs/openhands.md) | How do I install, configure and start the web UI? |
 | [Unattended orchestration](.agents/skills/unattended-orchestration/unattended-orchestration.md) | How do 3-tier agent runs stay cheap, parallel and resumable? |
 | [Omnigraph memory](docs/omnigraph.md) | How do agents recall and persist durable memory? |
 | [Remote provisioning](docs/remote-provisioning.md) | How do I set up a machine that isn't this one? |
@@ -118,7 +117,6 @@ Tiers, fallback trees, per-app start commands and provider quirks:
 | [Verification](docs/verification.md) | What was tested and proven, and what is known broken? |
 | [Task board](docs/tasks.md) | Which tracks are Running / Queued / Done right now? |
 | [Handoff](docs/handoff.md) | Done vs open tasks for the next agent |
-| [OpenHands runbook](docs/openhands-runbook.md) | How do I continue this work from inside OpenHands? |
 
 Working on this repo with an AI agent? [AGENTS.md](AGENTS.md) is the contract.
 

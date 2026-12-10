@@ -2358,7 +2358,6 @@ if it "start-stack.sh is valid bash and names the client key"; then
     bash -n configuration/start-stack.sh || { fail "syntax error"; }
     ok=1
     grep -q 'AUTOOS_OMNIROUTE_KEY' configuration/start-stack.sh || ok=0
-    grep -q 'host.docker.internal' configuration/start-stack.sh || ok=0
     grep -q 'opencode-serve' configuration/start-stack.sh || ok=0
     if (( ok )); then pass; else fail "start script is missing wiring"; fi
 fi

@@ -35,8 +35,7 @@ The `wsl-agent-home` catalog component (Linux only, no-op off WSL) runs
 4. Second runs report `skipped` (`.cao` already populated).
 
 `cao-server` must be (re)started **after** the export so it picks up the new
-home; the MCP registration in `setup_openhands_config` already exports the
-same variable, so both sides agree.
+home.
 
 ## Layout after migration
 

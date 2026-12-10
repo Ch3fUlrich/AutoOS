@@ -119,10 +119,9 @@ shares the CLI's config files (`~/.config/opencode/opencode.json` + the repo's
 
 ## Phone over Tailscale (remote UIs)
 
-Verified 2026-09-20: OpenHands `:3000` (dual-stack `::`, reachable on both
-interfaces) and the OmniRoute gateway `:20128` (both `0.0.0.0`) all answer on
+The OmniRoute gateway `:20128` (`0.0.0.0`) answers on
 the Tailscale and LAN addresses below. No secrets
-here — every UI still needs its own credential (OpenHands login, opencode
+here — every UI still needs its own credential (opencode
 pairing, OmniRoute client key, AutoOS token).
 
 opencode serve `:4096` is the exception since incident D-2542: its root UI
@@ -133,7 +132,6 @@ for the docker stack; a wildcard is refused).
 
 | UI | Phone URL (Tailscale) | Phone URL (LAN) |
 |---|---|---|
-| OpenHands | `http://<tail-ip>:3000` | `http://<lan-ip>:3000` |
 | opencode serve | `http://<tail-ip>:4096` | `http://<lan-ip>:4096` |
 | OmniRoute dashboard | `http://<tail-ip>:20128` | `http://<lan-ip>:20128` |
 | AutoOS browser UI | `http://<tail-ip>:8777` | `http://<lan-ip>:8777` |
