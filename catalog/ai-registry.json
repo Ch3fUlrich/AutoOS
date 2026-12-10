@@ -392,7 +392,7 @@
       "prompt_cache_source": "probe D-657 2026-10-08 central+workstation"
     },
     "deepseek-flash": {
-      "$comment": "deepseek-direct leg. A *different snapshot* from deepseek-v4.1-flash (the providers' own snapshot names, not a good-vs-bad ranking). Re-verified 2026-09-27: the native deepseek/deepseek-flash leg measured 200 through the gateway (2026-09-27T14:5xZ), so the earlier '400 / not available in the live catalog' note is withdrawn (L0 2026-09-27T12:55:16Z, operator). DSMAX (operator 2026-09-27T15:05:54Z) moved the reasoning ladder here from the retired OpenRouter twin, so routes.deepseek-v4.1-flash kept its #low/#high/#max aliases while this was legs[0]. Since 2026-09-27T16:4xZ providers.deepseek is 402 (available: false): the route fails closed and the aliases are out of the renders until the balance is topped up - the ladder stays here so they re-render unchanged. price_in/price_out approximate: reused from models.'deepseek-v4-flash' (llm-models.json), the closest priced sibling in this family - no published price found specifically for this snapshot in this migration. DSAMEND (routing-00 measured GET /models at 2026-09-28T10:0xZ): the native catalog is exactly ['deepseek-flash', 'deepseek-v4-pro'], so THIS is the only id ever sent to api.deepseek.com and it now owns the `direct` block (the installers and the vendored OpenHands profile take their wire model from it); the legacy 'deepseek-v4-flash' direct row was an alias, not a catalog model. DSAMEND effort ladder, measured live with max_tokens 16 and 512 on POST /chat/completions (7 + 6 calls, ~200 completion tokens, source 'operator via routing-00 2026-09-28T10:0xZ; Server 719cee9'): the wire parameter IS `reasoning_effort`, and a 422 names the accepted enum as none, minimal, low, medium, high, xhigh, ultra, max - so all four rungs below are real wire values and the ladder needs no re-mapping. Two measured behaviours matter to whoever sends them: reasoning is ON by default (omitting the parameter costs reasoning tokens - 20 of 22 completion tokens at max_tokens 512), and `reasoning_effort: 'none'` (like `thinking: {'type': 'disabled'}`) is what switches it off, returning no completion_tokens_details at all. So a caller that expresses rung 'none' by SENDING NOTHING gets rung max-equivalent behaviour, not the off switch: render_ide filters 'none' out of the ide ladder and tools/autoos-agent.py apply_effort_rung emits no suffix for it, which is correct for the legs that were measured there but is NOT off for this one. low/high/max answered 200 at 18/25/18 reasoning tokens for a one-word prompt - accepted, indistinguishable at n=1, so no rung is reordered on this evidence. DS1M (operator 2026-09-30): vendor Models & Pricing (https://api-docs.deepseek.com/quick_start/pricing) states MODEL deepseek-flash = VERSION DeepSeek-V4.1-Flash with CONTEXT LENGTH 1M and MAX OUTPUT 384K (393216); OpenRouter's live catalog agrees (deepseek/deepseek-v4.1-flash context_length 1048576). context_advertised/output_max corrected from the stale 131072/32768; context_usable stays at the 50% default (524288) until probe-recall measures it.",
+      "$comment": "deepseek-direct leg. A *different snapshot* from deepseek-v4.1-flash (the providers' own snapshot names, not a good-vs-bad ranking). Re-verified 2026-09-27: the native deepseek/deepseek-flash leg measured 200 through the gateway (2026-09-27T14:5xZ), so the earlier '400 / not available in the live catalog' note is withdrawn (L0 2026-09-27T12:55:16Z, operator). DSMAX (operator 2026-09-27T15:05:54Z) moved the reasoning ladder here from the retired OpenRouter twin, so routes.deepseek-v4.1-flash kept its #low/#high/#max aliases while this was legs[0]. Since 2026-09-27T16:4xZ providers.deepseek is 402 (available: false): the route fails closed and the aliases are out of the renders until the balance is topped up - the ladder stays here so they re-render unchanged. price_in/price_out approximate: reused from models.'deepseek-v4-flash' (llm-models.json), the closest priced sibling in this family - no published price found specifically for this snapshot in this migration. DSAMEND (routing-00 measured GET /models at 2026-09-28T10:0xZ): the native catalog is exactly ['deepseek-flash', 'deepseek-v4-pro'], so THIS is the only id ever sent to api.deepseek.com and it now owns the `direct` block (the installers take their wire model from it); the legacy 'deepseek-v4-flash' direct row was an alias, not a catalog model. DSAMEND effort ladder, measured live with max_tokens 16 and 512 on POST /chat/completions (7 + 6 calls, ~200 completion tokens, source 'operator via routing-00 2026-09-28T10:0xZ; Server 719cee9'): the wire parameter IS `reasoning_effort`, and a 422 names the accepted enum as none, minimal, low, medium, high, xhigh, ultra, max - so all four rungs below are real wire values and the ladder needs no re-mapping. Two measured behaviours matter to whoever sends them: reasoning is ON by default (omitting the parameter costs reasoning tokens - 20 of 22 completion tokens at max_tokens 512), and `reasoning_effort: 'none'` (like `thinking: {'type': 'disabled'}`) is what switches it off, returning no completion_tokens_details at all. So a caller that expresses rung 'none' by SENDING NOTHING gets rung max-equivalent behaviour, not the off switch: render_ide filters 'none' out of the ide ladder and tools/autoos-agent.py apply_effort_rung emits no suffix for it, which is correct for the legs that were measured there but is NOT off for this one. low/high/max answered 200 at 18/25/18 reasoning tokens for a one-word prompt - accepted, indistinguishable at n=1, so no rung is reordered on this evidence. DS1M (operator 2026-09-30): vendor Models & Pricing (https://api-docs.deepseek.com/quick_start/pricing) states MODEL deepseek-flash = VERSION DeepSeek-V4.1-Flash with CONTEXT LENGTH 1M and MAX OUTPUT 384K (393216); OpenRouter's live catalog agrees (deepseek/deepseek-v4.1-flash context_length 1048576). context_advertised/output_max corrected from the stale 131072/32768; context_usable stays at the 50% default (524288) until probe-recall measures it.",
       "context_advertised": 1048576,
       "context_usable": {
         "source": "default",
@@ -4343,18 +4343,12 @@
       "surfaces": {
         "omniroute": {
           "clients": [
-            "opencode",
-            "openhands"
+            "opencode"
           ],
           "context": 1048576,
           "context_declared": "1M",
           "display_name": "deepseek-v4.1-flash — paid cheapest-first",
-          "output": 393216,
-          "openhands_profile": {
-            "max_input_tokens": 1048576,
-            "max_output_tokens": 393216,
-            "reasoning": true
-          }
+          "output": 393216
         }
       },
       "unavailable_legs": {
@@ -4380,18 +4374,12 @@
       "surfaces": {
         "omniroute": {
           "clients": [
-            "opencode",
-            "openhands"
+            "opencode"
           ],
           "context": 1048576,
           "context_declared": "1M",
           "display_name": "Gemini 3.8 Flash · 1M (free→credit)",
-          "output": 65536,
-          "openhands_profile": {
-            "max_input_tokens": 1048576,
-            "max_output_tokens": 65536,
-            "reasoning": false
-          }
+          "output": 65536
         }
       },
       "unavailable_legs": {
@@ -4402,7 +4390,7 @@
       }
     },
     "groq-qwen3.8-27b": {
-      "$comment": "FREEWIRE 2026-09-30 (free-probe evidence L1-backlog/ws-free-probe-20260930, commit 6e978dd: ack 200 + one get_weather tool call ok, 420 ms): pinned single-provider free combo for groq/qwen/qwen3.8-27b. opencode only (no openhands_profile, the cheaperinference/kimi-k3 precedent for a pinned route).",
+      "$comment": "FREEWIRE 2026-09-30 (free-probe evidence L1-backlog/ws-free-probe-20260930, commit 6e978dd: ack 200 + one get_weather tool call ok, 420 ms): pinned single-provider free combo for groq/qwen/qwen3.8-27b. opencode only (the cheaperinference/kimi-k3 precedent for a pinned route).",
       "class": "free",
       "id": "groq-qwen3.8-27b",
       "legs": [
@@ -4572,18 +4560,12 @@
       "surfaces": {
         "omniroute": {
           "clients": [
-            "opencode",
-            "openhands"
+            "opencode"
           ],
           "context": 1000000,
           "context_declared": "1M",
           "display_name": "Spark 1.3 · 1M (Meta paid)",
-          "output": 32768,
-          "openhands_profile": {
-            "max_input_tokens": 1000000,
-            "max_output_tokens": 32768,
-            "reasoning": true
-          }
+          "output": 32768
         }
       },
       "unavailable_legs": {
@@ -4610,34 +4592,20 @@
       "surfaces": {
         "litellm": {
           "clients": [
-            "opencode",
-            "openhands"
+            "opencode"
           ],
           "context": 1000000,
           "display_name": "L1 · l1-orchestrator · 1M",
-          "openhands_profile": {
-            "gateway": "litellm",
-            "max_input_tokens": 1000000,
-            "max_output_tokens": 32768,
-            "model": "openai/l1-orchestrator",
-            "reasoning": true
-          },
           "output": 32768
         },
         "omniroute": {
           "clients": [
-            "opencode",
-            "openhands"
+            "opencode"
           ],
           "context": 1000000,
           "context_declared": "1M",
           "display_name": "L1 · l1-orchestrator · 1M",
-          "output": 32768,
-          "openhands_profile": {
-            "max_input_tokens": 1000000,
-            "max_output_tokens": 32768,
-            "reasoning": true
-          }
+          "output": 32768
         }
       }
     },
@@ -4652,18 +4620,12 @@
       "surfaces": {
         "omniroute": {
           "clients": [
-            "opencode",
-            "openhands"
+            "opencode"
           ],
           "context": 1000000,
           "context_declared": "1M",
           "display_name": "L1 · l1-orchestrator-clean · 1M",
-          "output": 32768,
-          "openhands_profile": {
-            "max_input_tokens": 1000000,
-            "max_output_tokens": 32768,
-            "reasoning": true
-          }
+          "output": 32768
         }
       },
       "unavailable_legs": {
@@ -4685,34 +4647,20 @@
       "surfaces": {
         "litellm": {
           "clients": [
-            "opencode",
-            "openhands"
+            "opencode"
           ],
           "context": 1000000,
           "display_name": "L1 · l1-orchestrator-free-only · 1M",
-          "openhands_profile": {
-            "gateway": "litellm",
-            "max_input_tokens": 1000000,
-            "max_output_tokens": 32768,
-            "model": "openai/l1-orchestrator-free-only",
-            "reasoning": true
-          },
           "output": 32768
         },
         "omniroute": {
           "clients": [
-            "opencode",
-            "openhands"
+            "opencode"
           ],
           "context": 1000000,
           "context_declared": "1M",
           "display_name": "L1 · l1-orchestrator-free-only · 1M",
-          "output": 32768,
-          "openhands_profile": {
-            "max_input_tokens": 1000000,
-            "max_output_tokens": 32768,
-            "reasoning": true
-          }
+          "output": 32768
         }
       }
     },
@@ -4753,17 +4701,11 @@
       "surfaces": {
         "omniroute": {
           "clients": [
-            "opencode",
-            "openhands"
+            "opencode"
           ],
           "context": 1048576,
           "context_declared": "1M",
           "display_name": "L2 · l2-orchestrator · 1M",
-          "openhands_profile": {
-            "max_input_tokens": 1048576,
-            "max_output_tokens": 32768,
-            "reasoning": true
-          },
           "output": 32768,
           "$comment": "CTX1M 2026-10-05 (operator): the 128k declaration was a stale clamp - every serving leg advertises 1M (agy claude-sonnet-5-5-medium, vertex flash, deepseek-flash per its registry row), and orchestrator layers L0/L1/L2 need long contexts, so the route declares 1M. PRIVACY 2026-10-05 (operator): the L2-CLEAN sensitive-capable classification is narrowed - privacy sensitive means only what is risky to share (credentials and the like); nearly all projects are not privacy sensitive, so the antigravity claude head is allowed here again. A privacy=sensitive CARD is still filtered per-leg at routing time (private_safe), so credential-adjacent work never reaches the trains-on-prompts leg. CACHEORCH still holds: all three legs are prompt-caching providers; OVH stays out of orchestrator tiers. D657-CHAIN 2026-10-08 (AO-DENYLEGS D2): the three legs above are the pre-D-657 chain, kept as the decision log. The chain today is two legs - the bazaarlink free 1M head and the vertex flash credit tail - because probe-d657 429s the antigravity claude head on both gateways (and agy is never a head per the D-657 rules) while spec SS8 bans the paid deepseek tail. CACHEORCH holds unchanged: both legs are prompt-caching (bazaarlink's cache measured true, vertex's documented), and the 1M declaration still matches every serving leg."
         }
@@ -4783,34 +4725,20 @@
       "surfaces": {
         "litellm": {
           "clients": [
-            "opencode",
-            "openhands"
+            "opencode"
           ],
           "context": 131072,
           "display_name": "L2 · l2-worker · 128k",
-          "openhands_profile": {
-            "gateway": "litellm",
-            "max_input_tokens": 131072,
-            "max_output_tokens": 32768,
-            "model": "openai/l2-worker",
-            "reasoning": false
-          },
           "output": 32768
         },
         "omniroute": {
           "clients": [
-            "opencode",
-            "openhands"
+            "opencode"
           ],
           "context": 131072,
           "context_declared": "128k",
           "display_name": "L2 · l2-worker · 128k",
-          "output": 32768,
-          "openhands_profile": {
-            "max_input_tokens": 131072,
-            "max_output_tokens": 32768,
-            "reasoning": false
-          }
+          "output": 32768
         }
       }
     },
@@ -4825,18 +4753,12 @@
       "surfaces": {
         "omniroute": {
           "clients": [
-            "opencode",
-            "openhands"
+            "opencode"
           ],
           "context": 128000,
           "context_declared": "128k",
           "display_name": "L2 · l2-worker-clean · 128k",
           "output": 32768,
-          "openhands_profile": {
-            "max_input_tokens": 128000,
-            "max_output_tokens": 32768,
-            "reasoning": false
-          },
           "$comment": "L1-CLEAN 2026-10-01: the trial-first legs top out at 128k (ovh gpt-oss-120b 131072, Qwen3.8-27B 128000, vertex flash); the 1M promise left with the deepseek head, so the declared context follows the served legs."
         }
       }
@@ -4853,34 +4775,20 @@
       "surfaces": {
         "litellm": {
           "clients": [
-            "opencode",
-            "openhands"
+            "opencode"
           ],
           "context": 131072,
           "display_name": "L2 · l2-worker-free-only · 128k",
-          "openhands_profile": {
-            "gateway": "litellm",
-            "max_input_tokens": 131072,
-            "max_output_tokens": 32768,
-            "model": "openai/l2-worker-free-only",
-            "reasoning": false
-          },
           "output": 32768
         },
         "omniroute": {
           "clients": [
-            "opencode",
-            "openhands"
+            "opencode"
           ],
           "context": 131072,
           "context_declared": "128k",
           "display_name": "L2 · l2-worker-free-only · 128k",
-          "output": 32768,
-          "openhands_profile": {
-            "max_input_tokens": 131072,
-            "max_output_tokens": 32768,
-            "reasoning": false
-          }
+          "output": 32768
         }
       }
     },
@@ -4919,34 +4827,20 @@
       "surfaces": {
         "litellm": {
           "clients": [
-            "opencode",
-            "openhands"
+            "opencode"
           ],
           "context": 131072,
           "display_name": "L3 · l3-driver · 128k",
-          "openhands_profile": {
-            "gateway": "litellm",
-            "max_input_tokens": 131072,
-            "max_output_tokens": 16384,
-            "model": "openai/l3-driver",
-            "reasoning": false
-          },
           "output": 16384
         },
         "omniroute": {
           "clients": [
-            "opencode",
-            "openhands"
+            "opencode"
           ],
           "context": 131072,
           "context_declared": "128k",
           "display_name": "L3 · l3-driver · 128k",
-          "output": 16384,
-          "openhands_profile": {
-            "max_input_tokens": 131072,
-            "max_output_tokens": 16384,
-            "reasoning": false
-          }
+          "output": 16384
         }
       }
     },
@@ -4961,18 +4855,12 @@
       "surfaces": {
         "omniroute": {
           "clients": [
-            "opencode",
-            "openhands"
+            "opencode"
           ],
           "context": 128000,
           "context_declared": "128k",
           "display_name": "L3 · l3-driver-clean · 128k",
           "output": 16384,
-          "openhands_profile": {
-            "max_input_tokens": 128000,
-            "max_output_tokens": 16384,
-            "reasoning": false
-          },
           "$comment": "L1-CLEAN 2026-10-01: the trial-first legs top out at 128k (ovh gpt-oss-120b 131072, Qwen3.8-27B 128000, vertex flash); the 1M promise left with the deepseek head, so the declared context follows the served legs."
         }
       }
@@ -4994,34 +4882,20 @@
       "surfaces": {
         "litellm": {
           "clients": [
-            "opencode",
-            "openhands"
+            "opencode"
           ],
           "context": 131072,
           "display_name": "L3 · l3-driver-free-only · 128k",
-          "openhands_profile": {
-            "gateway": "litellm",
-            "max_input_tokens": 131072,
-            "max_output_tokens": 16384,
-            "model": "openai/l3-driver-free-only",
-            "reasoning": false
-          },
           "output": 16384
         },
         "omniroute": {
           "clients": [
-            "opencode",
-            "openhands"
+            "opencode"
           ],
           "context": 131072,
           "context_declared": "128k",
           "display_name": "L3 · l3-driver-free-only · 128k",
-          "output": 16384,
-          "openhands_profile": {
-            "max_input_tokens": 131072,
-            "max_output_tokens": 16384,
-            "reasoning": false
-          }
+          "output": 16384
         }
       }
     },
@@ -5043,7 +4917,7 @@
       }
     },
     "t4-rag": {
-      "$comment": "RAG grounded QA over supplied cohere documents (quotes/citations), not reasoning or codegen. Trial keys (cohere free eval terms); output clamped to 4096 (measured cohere caps 2026-10-07: command-a 8192, command-r-plus 4096). opencode + openhands clients. D657-CHAIN 2026-10-08 (AO-DENYLEGS D2): the two cohere legs are one rate-limit domain, which rule (g) refuses back-to-back, so openrouter nemotron-3-super :free (probe: ack+tool ok, prompt_cache true) sits between them. command-r-plus-08-2025 heads; both cohere legs' tool_calls is now 'proven' on the D-657 probe evidence.",
+      "$comment": "RAG grounded QA over supplied cohere documents (quotes/citations), not reasoning or codegen. Trial keys (cohere free eval terms); output clamped to 4096 (measured cohere caps 2026-10-07: command-a 8192, command-r-plus 4096). opencode client. D657-CHAIN 2026-10-08 (AO-DENYLEGS D2): the two cohere legs are one rate-limit domain, which rule (g) refuses back-to-back, so openrouter nemotron-3-super :free (probe: ack+tool ok, prompt_cache true) sits between them. command-r-plus-08-2025 heads; both cohere legs' tool_calls is now 'proven' on the D-657 probe evidence.",
       "class": "cheap",
       "id": "t4-rag",
       "legs": [
@@ -5063,25 +4937,19 @@
         },
         "omniroute": {
           "clients": [
-            "opencode",
-            "openhands"
+            "opencode"
           ],
           "context": 131072,
           "context_declared": "128k",
           "display_name": "t4-rag · 128k (cohere trial)",
-          "output": 4096,
-          "openhands_profile": {
-            "max_input_tokens": 131072,
-            "max_output_tokens": 4096,
-            "reasoning": false
-          }
+          "output": 4096
         }
       }
     },
     "l2-researcher": {
       "class": "free",
       "id": "l2-researcher",
-      "$comment": "Read-only researcher tier (proposal 2026-09-30): wide-context free legs for read-only research/review cards. gemini/gemini-3.8-flash heads (1M context per Google AI Studio model card) so the first attempt gets wide context; the combo clamps to 128k because free_ai/qwen7b (the stopgap last leg) caps at 128k. Every leg is a distinct provider so a 429 fall-through lands on another provider. class free: every leg is a free tier or free grant (L0 every tier keeps a free leg). Small output budget 8192: research reports are short. Not served to openhands (opencode only): the combo is a proposal, not wired into select_combo or the v2 resolver; the leaf-researcher OpenHands agent uses deepseek-flash directly (catalog/agent-harness.json). Mirrors l3-driver-free-only's free band minus the dead groq/cerebras legs, leading with gemini for wide context. GLM55/AINATIVE 2026-10-05 (operator): oc/glm-5.3-flash (expiring OpenCode grant, front per the D-346 pattern) and ainative/llama-4-maverick (FREEKEYS-proven tool calls; the $9.79 trial is burned for development before 2026-11-02) join the implementation band. DeepSeek stays the paid bulk leg until its credits run out; deepseek remains LAST in every combo that carries it. D657-CHAIN 2026-10-08 (AO-DENYLEGS D2): an l2-* route is cache-gated like the worker band, so the read-only researcher tier is the two cached free legs (bazaarlink ds-v4-flash :free 1M, openrouter nemotron-3-super :free 256k) - wide context, $0, distinct providers. gemini/gemini-3.8-flash (401), opencode_gateway/glm-5.3-flash (402), ainative/llama-4-maverick (429) and free_ai/qwen7b (tool call failed on both gateways, and spec SS2 drops free-ai) all left.",
+      "$comment": "Read-only researcher tier (proposal 2026-09-30): wide-context free legs for read-only research/review cards. gemini/gemini-3.8-flash heads (1M context per Google AI Studio model card) so the first attempt gets wide context; the combo clamps to 128k because free_ai/qwen7b (the stopgap last leg) caps at 128k. Every leg is a distinct provider so a 429 fall-through lands on another provider. class free: every leg is a free tier or free grant (L0 every tier keeps a free leg). Small output budget 8192: research reports are short. Served to opencode only: the combo is a proposal, not wired into select_combo or the v2 resolver. Mirrors l3-driver-free-only's free band minus the dead groq/cerebras legs, leading with gemini for wide context. GLM55/AINATIVE 2026-10-05 (operator): oc/glm-5.3-flash (expiring OpenCode grant, front per the D-346 pattern) and ainative/llama-4-maverick (FREEKEYS-proven tool calls; the $9.79 trial is burned for development before 2026-11-02) join the implementation band. DeepSeek stays the paid bulk leg until its credits run out; deepseek remains LAST in every combo that carries it. D657-CHAIN 2026-10-08 (AO-DENYLEGS D2): an l2-* route is cache-gated like the worker band, so the read-only researcher tier is the two cached free legs (bazaarlink ds-v4-flash :free 1M, openrouter nemotron-3-super :free 256k) - wide context, $0, distinct providers. gemini/gemini-3.8-flash (401), opencode_gateway/glm-5.3-flash (402), ainative/llama-4-maverick (429) and free_ai/qwen7b (tool call failed on both gateways, and spec SS2 drops free-ai) all left.",
       "legs": [
         "bazaarlink/deepseek/deepseek-v4-flash-0731free:free",
         "openrouter/nvidia/nemotron-3-super-120b-a12b:free"
@@ -5137,17 +5005,11 @@
       "surfaces": {
         "omniroute": {
           "clients": [
-            "opencode",
-            "openhands"
+            "opencode"
           ],
           "context": 1048576,
           "context_declared": "1M",
           "display_name": "Opus 5.5 · 1M (Antigravity)",
-          "openhands_profile": {
-            "max_input_tokens": 1048576,
-            "max_output_tokens": 32768,
-            "reasoning": true
-          },
           "output": 32768
         }
       },
@@ -5351,7 +5213,7 @@
       "$comment": " D657-CLEAN 2026-10-08 (AO-DENYLEGS D2): spec 3.1 rule 3 (private_safe) admits only a paid/subscription/credit leg whose provider proves trains_on_prompts false, and the D-657 ack gate leaves exactly one gateway leg that is both: vertex/gemini-3.8-flash (vertex_ai tier credit, trains_on_prompts false, cache documented). Every free leg is therefore illegal here - tools/registry.py private_safe() rejects a free pool even when it declares no training (PRIV/PRIV2), and rule (b-or) forces every servable openrouter leg to be :free, so the openrouter band can never be clean. This chain is one leg and one provider by evidence, not by choice; the gap is in the lane REPORT (no invented legs). Layer twin of routes.l2-orchestrator for a privacy=sensitive card; it drops the bazaarlink free leg that route heads with."
     },
     "mimo-v2.6-flash": {
-      "$comment": "Xiaomi MiMo v2.6 Flash direct single-model route (1M context). D-2461: surfaces.omniroute.gateway_model_id carries the SERVED spelling - mimo/mimo-v2.6-flash, exactly gateway_ref() of the one leg through providers.xiaomi_mimo.model_prefix - while this route id and the combos.json combo of the same name stay bare; tools/sync-ide-models.py writes that served id as opencode's modelID and tests/linux/33-documentation.sh compares against it. D-2589/D-2590/D-2594 (MIMO-PROVIDER-PERMANENT): no client (opencode, openhands) is offered this surface - omniroute/mimo-v2.6-* is the path D-2459/D-2461 forbade; the route stays gateway-only (combos.json keeps the combo) and clients reach MiMo only as mimo/mimo-v2.6-flash|pro (opencode providers.mimo).",
+      "$comment": "Xiaomi MiMo v2.6 Flash direct single-model route (1M context). D-2461: surfaces.omniroute.gateway_model_id carries the SERVED spelling - mimo/mimo-v2.6-flash, exactly gateway_ref() of the one leg through providers.xiaomi_mimo.model_prefix - while this route id and the combos.json combo of the same name stay bare; tools/sync-ide-models.py writes that served id as opencode's modelID and tests/linux/33-documentation.sh compares against it. D-2589/D-2590/D-2594 (MIMO-PROVIDER-PERMANENT): no client (opencode) is offered this surface - omniroute/mimo-v2.6-* is the path D-2459/D-2461 forbade; the route stays gateway-only (combos.json keeps the combo) and clients reach MiMo only as mimo/mimo-v2.6-flash|pro (opencode providers.mimo).",
       "id": "mimo-v2.6-flash",
       "class": "cheap",
       "strategy": "priority",
@@ -5370,7 +5232,7 @@
       }
     },
     "mimo-v2.6-pro": {
-      "$comment": "Xiaomi MiMo v2.6 Pro direct single-model route (1M context). D-2461: surfaces.omniroute.gateway_model_id carries the SERVED spelling - mimo/mimo-v2.6-pro, exactly gateway_ref() of the one leg through providers.xiaomi_mimo.model_prefix - while this route id and the combos.json combo of the same name stay bare; tools/sync-ide-models.py writes that served id as opencode's modelID and tests/linux/33-documentation.sh compares against it. D-2589/D-2590/D-2594 (MIMO-PROVIDER-PERMANENT): no client (opencode, openhands) is offered this surface - omniroute/mimo-v2.6-* is the path D-2459/D-2461 forbade; the route stays gateway-only (combos.json keeps the combo) and clients reach MiMo only as mimo/mimo-v2.6-flash|pro (opencode providers.mimo).",
+      "$comment": "Xiaomi MiMo v2.6 Pro direct single-model route (1M context). D-2461: surfaces.omniroute.gateway_model_id carries the SERVED spelling - mimo/mimo-v2.6-pro, exactly gateway_ref() of the one leg through providers.xiaomi_mimo.model_prefix - while this route id and the combos.json combo of the same name stay bare; tools/sync-ide-models.py writes that served id as opencode's modelID and tests/linux/33-documentation.sh compares against it. D-2589/D-2590/D-2594 (MIMO-PROVIDER-PERMANENT): no client (opencode) is offered this surface - omniroute/mimo-v2.6-* is the path D-2459/D-2461 forbade; the route stays gateway-only (combos.json keeps the combo) and clients reach MiMo only as mimo/mimo-v2.6-flash|pro (opencode providers.mimo).",
       "id": "mimo-v2.6-pro",
       "class": "mid",
       "strategy": "priority",
@@ -5486,14 +5348,8 @@
           "output": 16384,
           "display_name": "L3 · l3-driver-1m · 1M",
           "clients": [
-            "opencode",
-            "openhands"
-          ],
-          "openhands_profile": {
-            "max_input_tokens": 1000000,
-            "max_output_tokens": 16384,
-            "reasoning": false
-          }
+            "opencode"
+          ]
         }
       }
     },
@@ -5515,14 +5371,8 @@
           "output": 16384,
           "display_name": "L3 · l3-driver-256k · 256k",
           "clients": [
-            "opencode",
-            "openhands"
-          ],
-          "openhands_profile": {
-            "max_input_tokens": 256000,
-            "max_output_tokens": 16384,
-            "reasoning": false
-          }
+            "opencode"
+          ]
         }
       }
     },
@@ -5543,14 +5393,8 @@
           "output": 32768,
           "display_name": "L2 · l2-worker-1m · 1M",
           "clients": [
-            "opencode",
-            "openhands"
-          ],
-          "openhands_profile": {
-            "max_input_tokens": 1048576,
-            "max_output_tokens": 32768,
-            "reasoning": false
-          }
+            "opencode"
+          ]
         }
       }
     }

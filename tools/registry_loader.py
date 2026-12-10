@@ -5,7 +5,7 @@ tools/registry.py is not importable by name in every context: it lives in
 tools/, which is not a package and is not on sys.path when a tool is loaded by
 path (the test suites and tools/registry.py's own _load_sync_router_tiers() do
 just that). tools/sync-ide-models.py, tools/audit-router.py,
-tools/mirror-litellm-env.py and tools/sync-openhands-profiles.py each solved it
+tools/mirror-litellm-env.py each solved it
 with an identical local `_load_registry_tool()`; this is that function's one
 home now, so a change to how tools/registry.py is located happens once.
 

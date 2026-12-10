@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """Audit the router stack: repo declarations vs the live gateways.
 
-Four surfaces describe the same routing (docs/models.md "sync contract"), and
+Several surfaces describe the same routing (docs/models.md "sync contract"), and
 2026-09-22 proved each one can drift silently while every suite stays green:
 
   * a combo leg the gateway 400s on at chat time (`simulate` still resolves it)
   * a combo present in combos.json but absent from a client's model list
-  * an OpenHands tier profile with no matching combo
   * a LiteLLM `*-paid` escalation group whose only leg is dead, so the
     "fallback" cannot fall back
 
-This tool checks all four, plus one footgun that produced a misleading
+This tool checks these, plus one footgun that produced a misleading
 "All credentials for model gemini-3.7-flash are cooling down" in a client:
 a PROVIDER-QUALIFIED bare model ref (`gemini/…`) bypasses every combo and has
 no fallback chain, so it binds straight to the throttled free tier.
@@ -64,8 +63,6 @@ DECLARATION_SURFACES = (
     "catalog/ide-models.json",
     "lib/windows/AutoOS.Install.psm1",
     "lib/linux/install.sh",
-    "configuration/openhands/tier-profiles.json",
-    "configuration/openhands/config.toml",
     "configuration/litellm/config.yaml",
     "catalog/ai-registry.json",
     "configuration/omniroute/combos.json",
@@ -195,29 +192,6 @@ def ide_models(gateway: str, surface: str) -> list[str]:
     return [m["id"] for m in doc["models"] if surface in m["surfaces"].get(gateway, [])]
 
 
-def tier_profile_ids() -> set[str]:
-    doc = json.loads((ROOT / "configuration" / "openhands" / "tier-profiles.json")
-                     .read_text(encoding="utf-8"))
-    return {t["id"] for t in doc["tiers"]}
-
-
-def route_names_for_client(registry_doc: dict, client: str) -> set[str]:
-    """Route ids offered to client; IDE exemptions require an explicit list."""
-    out = set()
-    routes = registry_doc.get("routes") or {}
-    for rid, route in routes.items():
-        if not isinstance(route, dict):
-            continue
-        surfaces = route.get("surfaces") or {}
-        omni = surfaces.get("omniroute") or {} if isinstance(surfaces, dict) else {}
-        clients = omni.get("clients") if isinstance(omni, dict) else None
-        if client == "opencode" and not isinstance(clients, list):
-            out.add(rid)
-        elif client in (clients or []):
-            out.add(rid)
-    return out
-
-
 def ide_exempt(registry_doc: dict, client: str) -> set[str]:
     """Exempt only routes explicitly excluding this IDE; unknowns stay required."""
     out = set()
@@ -231,20 +205,6 @@ def ide_exempt(registry_doc: dict, client: str) -> set[str]:
         if isinstance(clients, list) and client not in clients:
             out.add(rid)
     return out
-
-
-def openhands_route_names(registry_doc: dict) -> set[str]:
-    """Only explicitly offered OpenHands routes need tier profiles."""
-    return route_names_for_client(registry_doc, "openhands")
-
-
-def tier_profile_drift(names: list[str], tier_ids: set[str],
-                       registry_doc: dict) -> list[str]:
-    """Tier-profile drift lines for `names`, restricted to the routes
-    OpenHands actually serves (see openhands_route_names)."""
-    need = openhands_route_names(registry_doc)
-    return [f"tier-profiles.json lacks '{c}'" for c in names
-            if c in need and c not in tier_ids]
 
 
 def litellm_declared() -> list[str]:
@@ -399,15 +359,6 @@ def main(argv=None) -> int:
     for m in ide_models("omniroute", "opencode"):
         if m not in names and not m.startswith("auto"):
             drift.append(f"catalog/ide-models.json offers '{m}' through omniroute but no combo has that name")
-    tp = tier_profile_ids()
-    if not isinstance(reg_doc, dict) or "routes" not in reg_doc:
-        # Registry unreadable: fall back to requiring a profile for every
-        # combo (the old, stricter rule) rather than silently skipping.
-        for c in names:
-            if c not in tp:
-                drift.append(f"tier-profiles.json lacks '{c}'")
-    else:
-        drift.extend(tier_profile_drift(names, tp, reg_doc))
 
     # 3. forbidden direct refs anywhere in our surfaces
     cached = {"lib/windows/AutoOS.Install.psm1": psm, "lib/linux/install.sh": sh}

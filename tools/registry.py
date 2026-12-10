@@ -8,7 +8,6 @@ Three subcommands:
     python3 tools/registry.py render omniroute [--registry PATH] [--out PATH] [--check]
     python3 tools/registry.py render litellm   [--registry PATH] [--config PATH] [--check] [--out PATH]
     python3 tools/registry.py render ide       [--registry PATH] [--ide-models PATH] [--check] [--out PATH]
-    python3 tools/registry.py render openhands   [--registry PATH] [--tier-profiles PATH] [--check] [--out PATH]
     python3 tools/registry.py render models-doc  [--registry PATH] [--docs PATH] [--check] [--out PATH]
 
 `check` proves the registry obeys spec 3.1's rules:
@@ -115,7 +114,7 @@ byte-for-byte equal.
 
 `render ide` renders catalog/ide-models.json - the generated client list
 (rendered from catalog/ai-registry.json - do not edit) that feeds
-opencode.jsonc's AUTOOS-MANAGED blocks and OpenHands tier profiles (both via
+opencode.jsonc's AUTOOS-MANAGED blocks (via
 tools/sync-ide-models.py) - from a loaded catalog/ai-registry.json (spec 3.2
 phase 1, task A4c; docs/plans/2026-09-25-registry-mapping.md section 12
 documents the mapping; task A5f made the committed file byte-exact, so the old
@@ -130,22 +129,6 @@ writes it elsewhere; --check compares a fresh render against --ide-models
 model, when they are not semantically equal. tools/sync-ide-models.py's
 default (unflagged) run now sources its model list from this same render
 instead of reading catalog/ide-models.json directly - its own --catalog flag
-still reads that file's shape for anyone who passes it explicitly.
-
-`render openhands` renders configuration/openhands/tier-profiles.json - the
-single source tools/sync-openhands-profiles.py projects into real OpenHands
-LLM profiles, and (via tools/sync-ide-models.py's own rewrite_tier_profiles())
-the max_input_tokens/max_output_tokens the `render ide` render above already
-keeps in sync there and in configuration/openhands/config.toml - from a
-loaded catalog/ai-registry.json (spec 3.2 phase 1, task A4d; docs/plans/
-2026-09-25-registry-mapping.md section 13 documents the mapping). It never
-writes configuration/openhands/tier-profiles.json itself: with no flag the
-render goes to stdout; --out PATH writes it elsewhere; --check compares a
-fresh render against --tier-profiles (default: the committed tier-
-profiles.json) and exits 1, naming each differing tier, when they are not
-semantically equal. tools/sync-openhands-profiles.py's default (unflagged)
-run now sources its spec from this same render instead of reading
-configuration/openhands/tier-profiles.json directly - its own --spec flag
 still reads that file's shape for anyone who passes it explicitly.
 
 `render models-doc` renders docs/models.md's own "Tier mapping" table between
@@ -189,7 +172,6 @@ DEFAULT_OMNIROUTE_COMBOS_PATH = ROOT / "configuration" / "omniroute" / "combos.j
 SYNC_ROUTER_TIERS_PATH = ROOT / "tools" / "sync-router-tiers.py"
 DEFAULT_LITELLM_CONFIG_PATH = ROOT / "configuration" / "litellm" / "config.yaml"
 DEFAULT_IDE_MODELS_PATH = ROOT / "catalog" / "ide-models.json"
-DEFAULT_TIER_PROFILES_PATH = ROOT / "configuration" / "openhands" / "tier-profiles.json"
 DEFAULT_MODELS_DOC_PATH = ROOT / "docs" / "models.md"
 
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -1668,12 +1650,7 @@ def litellm_diff(rendered: dict, config_text: str) -> list:
 # existing route's omniroute/litellm surfaces already agree on these four fields
 # (verified 2026-09-26 against the committed registry - no route disagrees), so
 # this ordering is never exercised as a real tie-break today; it only fixes a
-# deterministic choice if that were ever to change. "openhands" is deliberately
-# excluded - it is never a key of ide-models.json's own `surfaces` field (that
-# file's surfaces map is gateway -> [opencode, openhands] client lists, not
-# a third top-level gateway of its own); spark-1.3-contributor's standalone
-# surfaces.openhands.direct_profile (mapping doc section 6) is tier-profiles.json's
-# concern, not this render's.
+# deterministic choice if that were ever to change.
 IDE_GATEWAYS = ("omniroute", "litellm")
 
 # catalog/ide-models.json's own top-level $comment (the surfaces/gateway glossary,
@@ -1777,8 +1754,7 @@ def render_ide(registry: dict) -> dict:
     omniroute membership, because it renders no combo (NOLEGS-OFFER).
     Each entry's id/name/context/output/reasoning_effort come from the first
     gateway present in IDE_GATEWAYS priority order among
-    `routes.<id>.surfaces.<gateway>` (a dict carrying "clients" - excludes a
-    standalone surfaces.openhands entry, which is not this render's concern);
+    `routes.<id>.surfaces.<gateway>` (a dict carrying "clients");
     `surfaces` is rebuilt as {gateway: clients} for every such gateway present.
     `gateway_model_id` is carried through verbatim when that surface declares
     one (D-2461: the id the gateway serves for a route it does NOT serve under
@@ -1955,274 +1931,6 @@ def ide_diff(rendered: dict, current: dict) -> list:
 
 
 # ===========================================================================
-# render - openhands tier-profiles.json (spec 3.2 phase 1, task A4d)
-# ===========================================================================
-
-# configuration/openhands/tier-profiles.json's own top-level $comment (rename
-# history, the openai/-prefix-stripping measurement, the push-order rationale,
-# retired_ids provenance) is pure human documentation, redistributed into
-# docs/plans/2026-09-25-registry-mapping.md section 6 and section 13 during
-# the A1-A3 migration - the same "derived, not reproduced" treatment
-# render_omniroute()/render_ide() give their own $comment (mapping doc
-# sections 10 and 12). This render emits only the spec-3.2 marker line;
-# openhands_diff() ignores the whole "$comment" key.
-OPENHANDS_GENERATED_COMMENT = "generated from catalog/ai-registry.json - do not edit"
-
-# gateway_base_url/litellm_base_url are container-side constants
-# (host.docker.internal) shared by every omniroute-*/litellm-* profile - a
-# Docker Desktop DNS convention, not a per-model registry fact (mapping doc
-# section 6: "out of scope for models/routes/providers"). Reproduced here as
-# literal constants, the same convention OMNIROUTE_RETIRED_IDS/IDE_MODEL_ORDER
-# use for a fact no registry field carries.
-OPENHANDS_GATEWAY_BASE_URL = "http://host.docker.internal:20128/v1"
-OPENHANDS_LITELLM_BASE_URL = "http://host.docker.internal:4000/v1"
-
-# tier-profiles.json's own "retired_ids" (profile ids the spec listed before
-# the 2026-09-23 rename) has no registry entry at all - same category as
-# OMNIROUTE_RETIRED_IDS (mapping doc section 4): "there is nothing to
-# migrate". Order carries no semantics here either (tools/sync-openhands-
-# profiles.py's push_profiles() immediately does `frozenset(legacy_owned)`),
-# so openhands_diff() below compares it as a set, not an ordered list.
-OPENHANDS_RETIRED_IDS = [
-    "omniroute-tier1", "omniroute-tier1-clean",
-    "omniroute-tier2", "omniroute-tier2-clean", "omniroute-tier2-credit",
-    "omniroute-tier3", "omniroute-tier3-clean", "omniroute-tier3-credit",
-    "omniroute-rag",
-    "litellm-tier1", "litellm-tier2", "litellm-tier3",
-    # LAYERS 2026-10-07 (operator): t*-ids renamed to l*-ids.
-    "omniroute-t1-orchestrator", "omniroute-t1-orchestrator-clean",
-    "omniroute-t1-orchestrator-free-only", "omniroute-t1-orchestrator-paid",
-    "omniroute-t2-orchestrator", "omniroute-t2-worker",
-    "omniroute-t2-worker-clean", "omniroute-t2-worker-free-only",
-    "omniroute-t2-worker-paid", "omniroute-t3-driver",
-    "omniroute-t3-driver-clean", "omniroute-t3-driver-free-only",
-    "omniroute-t3-driver-paid", "omniroute-t4-researcher",
-    "litellm-t1-orchestrator", "litellm-t1-orchestrator-free-only",
-    "litellm-t1-orchestrator-paid", "litellm-t2-orchestrator",
-    "litellm-t2-worker", "litellm-t2-worker-clean",
-    "litellm-t2-worker-free-only", "litellm-t2-worker-paid",
-    "litellm-t3-driver", "litellm-t3-driver-clean",
-    "litellm-t3-driver-free-only", "litellm-t3-driver-paid",
-    "litellm-t4-researcher",
-    # PREFIX-STRIP 2026-10-14: omniroute prefix stripped; direct openrouter profiles retired.
-    "omniroute-l1-orchestrator", "omniroute-l2-worker", "omniroute-l3-driver",
-    "omniroute-l2-orchestrator", "omniroute-l2-worker-clean", "omniroute-l3-driver-clean",
-    "omniroute-t4-rag", "omniroute-opus-5-5", "omniroute-gemini-3.8-flash",
-    "omniroute-l2-worker-1m", "omniroute-l3-driver-1m", "omniroute-l3-driver-256k",
-    "omniroute-mimo-v2.6-flash", "omniroute-mimo-v2.6-pro", "omniroute-l2-worker-free-only",
-    "omniroute-deepseek-v4.1-flash", "omniroute-l3-driver-free-only",
-    "omniroute-l1-orchestrator-clean", "omniroute-spark-1.3-contributor",
-    "omniroute-l1-orchestrator-free-only",
-    "openrouter-muse-spark-1.3-contributor",
-    "openrouter-dots3-note", "openrouter-free", "openrouter-inkling",
-    "openrouter-inkling-small", "openrouter-laguna", "openrouter-laguna-xs",
-    "openrouter-ling-fin", "openrouter-ling-sante", "openrouter-ling-vl",
-    "openrouter-nemotron-lightning", "openrouter-nemotron-nano-omni",
-    "openrouter-nemotron-super", "openrouter-nemotron-ultra",
-    "openrouter-nex-mini", "openrouter-nex-pro", "openrouter-north-mini-code",
-    "deepseek-v4-flash",
-    # D-2594: retired so a push deletes the omniroute MiMo profiles (MiMo only
-    # via mimo/mimo-v2.6-*, never omniroute/mimo).
-    "mimo-v2.6-flash", "mimo-v2.6-pro",
-]
-
-OPENHANDS_DIRECT_PROFILE_IDS = {}
-
-# tiers[] push order: tier-profiles.json's own $comment, "ORDER IS THE PUSH
-# PRIORITY (reordered 2026-09-25) ... a human decision" - not derivable from
-# any registry field (routes is a dict, and catalog/ai-registry.json's own
-# keys are alphabetical). A literal, hand-copied constant, the same
-# convention OMNIROUTE_RETIRED_IDS/IDE_MODEL_ORDER use; render_openhands()
-# raises, naming every id at once, if a future openhands profile is added or
-# removed without updating this list - never a silent reorder or drop.
-OPENHANDS_TIER_ORDER = (
-    "l1-orchestrator",
-    "l2-worker",
-    "l3-driver",
-    "l2-orchestrator",
-    "l2-worker-clean",
-    "l3-driver-clean",
-    "t4-rag",
-    "opus-5-5",
-    "gemini-3.8-flash",
-    "l2-worker-1m",
-    "l3-driver-1m",
-    "l3-driver-256k",
-    # D-2594: the mimo-v2.6-flash/pro tiers left with their openhands_profile
-    # (MiMo only via mimo/mimo-v2.6-*, never omniroute/mimo).
-    "l2-worker-free-only",
-    "deepseek-v4.1-flash",
-    "l3-driver-free-only",
-    "l1-orchestrator-clean",
-    "spark-1.3-contributor",
-    "litellm-l1-orchestrator",
-    "litellm-l2-worker",
-    "litellm-l3-driver",
-    "litellm-l2-worker-free-only",
-    "litellm-l3-driver-free-only",
-    "litellm-l1-orchestrator-free-only",
-    "l1-orchestrator-free-only",
-)
-
-OPENHANDS_GATEWAYS = ("omniroute", "litellm")
-
-
-def _openhands_tier_membership(registry: dict) -> dict:
-    """{tier id: (gateway, route id)} for every routes.<id>.surfaces.<gw>.
-    openhands_profile in the registry, plus {tier id: None} for every
-    surfaces.openhands.direct_profile (looked up in OPENHANDS_DIRECT_PROFILE_
-    IDS) - the ground truth render_openhands() checks OPENHANDS_TIER_ORDER
-    against. Raises ValueError, naming the route, when a direct_profile
-    route has no entry in that table."""
-    routes = registry.get("routes")
-    routes = routes if isinstance(routes, dict) else {}
-
-    wanted = {}
-    for route_id in sorted(routes):
-        route = routes[route_id]
-        if not isinstance(route, dict):
-            continue
-        surfaces = route.get("surfaces")
-        surfaces = surfaces if isinstance(surfaces, dict) else {}
-        for gw in OPENHANDS_GATEWAYS:
-            surface = surfaces.get(gw)
-            if isinstance(surface, dict) and isinstance(surface.get("openhands_profile"), dict):
-                tier_id = route_id if gw == "omniroute" else "%s-%s" % (gw, route_id)
-                wanted[tier_id] = (gw, route_id)
-        openhands_surface = surfaces.get("openhands")
-        if isinstance(openhands_surface, dict) and isinstance(openhands_surface.get("direct_profile"), dict):
-            tier_id = next(
-                (tid for tid, rid in OPENHANDS_DIRECT_PROFILE_IDS.items() if rid == route_id), None)
-            if tier_id is None:
-                raise ValueError(
-                    "routes.%s has a surfaces.openhands.direct_profile with no entry in "
-                    "OPENHANDS_DIRECT_PROFILE_IDS" % route_id)
-            wanted[tier_id] = None
-    return wanted
-
-
-def render_openhands(registry: dict) -> dict:
-    """Render configuration/openhands/tier-profiles.json's shape from a loaded
-    catalog/ai-registry.json document (spec 3.2 phase 1, task A4d). Pure: no
-    I/O, no clock, no randomness - the same registry always renders the same
-    dict.
-
-    Every routes.<id>.surfaces.<omniroute|litellm>.openhands_profile becomes
-    one tier (id "<gateway>-<route id>"; "gateway" itself is only present for
-    a litellm tier - an omniroute one carries none, matching today's file),
-    plus one tier per standalone surfaces.openhands.direct_profile (mapping
-    doc section 6: today only spark-1.3-contributor, named via OPENHANDS_
-    DIRECT_PROFILE_IDS). OPENHANDS_TIER_ORDER fixes the push-priority order
-    (a human decision, not a registry field - see its own comment above);
-    render_openhands() raises, naming every id at once, when the registry and
-    that constant disagree on which profiles exist.
-    """
-    routes = registry.get("routes")
-    routes = routes if isinstance(routes, dict) else {}
-
-    wanted = _openhands_tier_membership(registry)
-    have = set(OPENHANDS_TIER_ORDER)
-    missing = sorted(set(wanted) - have)
-    extra = sorted(have - set(wanted))
-    if missing or extra:
-        raise ValueError(
-            "OPENHANDS_TIER_ORDER is out of sync with the registry's openhands profiles - "
-            "missing: %s; unexpected: %s" % (", ".join(missing) or "none", ", ".join(extra) or "none"))
-
-    tiers = []
-    servable = servable_route_ids(registry)
-    for tier_id in OPENHANDS_TIER_ORDER:
-        target = wanted[tier_id]
-        if target is None:
-            route_id = OPENHANDS_DIRECT_PROFILE_IDS[tier_id]
-            if (routes[route_id].get("legs") or []) and route_id not in servable:
-                # OR1d: same "declared legs, none servable -> no declaration"
-                # rule as render_ide(); a legs: [] route is kept.
-                continue
-            profile = routes[route_id]["surfaces"]["openhands"]["direct_profile"]
-            tier = {"id": tier_id, "gateway": profile.get("gateway")}
-            if "model" in profile:
-                tier["model"] = profile["model"]
-            if "base_url" in profile:
-                tier["base_url"] = profile["base_url"]
-            tier["max_input_tokens"] = clamp_route_context(
-                routes[route_id], registry, profile.get("max_input_tokens"))
-            tier["max_output_tokens"] = profile.get("max_output_tokens")
-            tier["reasoning"] = bool(profile.get("reasoning"))
-            tiers.append(tier)
-            continue
-
-        gw, route_id = target
-        if (routes[route_id].get("legs") or []) and route_id not in servable:
-            # OR1d: a route that declares legs but has no gateway-servable leg
-            # gets no tier here either.
-            continue
-        profile = routes[route_id]["surfaces"][gw]["openhands_profile"]
-        tier = {"id": tier_id}
-        if gw == "litellm":
-            tier["gateway"] = "litellm"
-        tier["model"] = profile.get("model", "openai/%s" % route_id)
-        tier["max_input_tokens"] = clamp_route_context(
-            routes[route_id], registry, profile.get("max_input_tokens"))
-        tier["max_output_tokens"] = profile.get("max_output_tokens")
-        tier["reasoning"] = bool(profile.get("reasoning"))
-        tiers.append(tier)
-
-    return {
-        "$comment": OPENHANDS_GENERATED_COMMENT,
-        "gateway_base_url": OPENHANDS_GATEWAY_BASE_URL,
-        "litellm_base_url": OPENHANDS_LITELLM_BASE_URL,
-        "retired_ids": list(OPENHANDS_RETIRED_IDS),
-        "tiers": tiers,
-    }
-
-
-def _canonical_openhands(doc) -> dict:
-    """Normalize a tier-profiles.json-shaped dict for semantic-equality
-    comparison: drop "$comment" entirely (see OPENHANDS_GENERATED_COMMENT's
-    comment above) and treat "retired_ids" as unordered (push_profiles()
-    immediately turns it into a frozenset - see OPENHANDS_RETIRED_IDS's own
-    comment). Unlike _canonical_ide(), "tiers" stays an ordered list - order
-    is semantic here (OPENHANDS_TIER_ORDER's comment)."""
-    if not isinstance(doc, dict):
-        return {}
-    out = {k: v for k, v in doc.items() if k != "$comment"}
-    retired = out.get("retired_ids")
-    if isinstance(retired, list):
-        out["retired_ids"] = sorted(retired, key=str)
-    return out
-
-
-def openhands_diff(rendered: dict, current: dict) -> list:
-    """Return the keys where a fresh render_openhands() output and today's
-    parsed tier-profiles.json differ, ignoring $comment and the order of
-    "retired_ids" (see _canonical_openhands). Reports "tiers.<id>" for a
-    content difference and "tiers[] order" separately when the two lists
-    cover the same ids in a different order - empty means semantically equal,
-    the spec 3.2 phase-1 gate for configuration/openhands/tier-profiles.json."""
-    a = _canonical_openhands(rendered)
-    b = _canonical_openhands(current)
-
-    problems = []
-    a_tiers = {t["id"]: t for t in a.get("tiers") or [] if isinstance(t, dict) and "id" in t}
-    b_tiers = {t["id"]: t for t in b.get("tiers") or [] if isinstance(t, dict) and "id" in t}
-    for tier_id in sorted(set(a_tiers) | set(b_tiers)):
-        if a_tiers.get(tier_id) != b_tiers.get(tier_id):
-            problems.append("tiers.%s" % tier_id)
-
-    a_order = [t.get("id") for t in a.get("tiers") or []]
-    b_order = [t.get("id") for t in b.get("tiers") or []]
-    if not problems and a_order != b_order:
-        problems.append("tiers[] order")
-
-    for key in sorted((set(a) | set(b)) - {"tiers"}):
-        if a.get(key) != b.get(key):
-            problems.append(key)
-
-    return problems
-
-
-# ===========================================================================
 # render - docs/models.md "Tier mapping" table (spec 3.2 phase 1, task A4e)
 # ===========================================================================
 
@@ -2255,7 +1963,7 @@ MODELS_DOC_HEADER = ("Route", "Class", "Context", "Legs")
 # Which of routes.<id>.surfaces.<gateway> carries the route's own "context
 # promise" (mapping doc sections 4/10: combos.json's display convention,
 # "1M"/"128k"/"200k", distinct from the model's real window) - omniroute
-# first, matching IDE_GATEWAYS'/OPENHANDS_GATEWAYS' own priority order above,
+# first, matching IDE_GATEWAYS' own priority order above,
 # since every route that lists both surfaces carries the same figure on both
 # (verified 2026-09-26: zero disagreements across the 8 routes that list
 # both), so the pick is never actually exercised as a tie-break by real data.
@@ -2571,10 +2279,9 @@ def servable_route_ids(registry: dict) -> set:
 
     OR1d (ONE-ROUTER step 1d): "a route whose gateway_legs is empty is offered
     by no declaration". render_omniroute() and render_litellm_blocks() already
-    enforce this from gateway_legs() directly; render_ide() and
-    render_openhands() use this set to apply the SAME rule to their own
-    declarations (catalog/ide-models.json, configuration/openhands/
-    tier-profiles.json).
+    enforce this from gateway_legs() directly; render_ide() uses
+    this set to apply the SAME rule to its own declaration
+    (catalog/ide-models.json).
 
     Membership is deliberately gateway-servability, not "has any legs": a
     route that declares no legs at all (the LiteLLM-only *-paid and the
@@ -2625,8 +2332,7 @@ def render_models_doc(registry: dict) -> str:
     randomness - the same registry always renders the same text.
 
     One table row per `registry["routes"]` entry, sorted by id - unlike
-    render_ide()'s IDE_MODEL_ORDER / render_openhands()'s OPENHANDS_TIER_
-    ORDER, nothing in this repository says the doc table's row order is
+    render_ide()'s IDE_MODEL_ORDER, nothing in this repository says the doc table's row order is
     semantic (it is new with this task - there is no "today's hand-curated
     order" to preserve), so no hand-copied order constant is needed here.
     Every column is read from the registry at render time:
@@ -4226,37 +3932,6 @@ def _cmd_render_ide(args) -> int:
     return 0
 
 
-def _cmd_render_openhands(args) -> int:
-    registry_doc = load(args.registry)
-    try:
-        rendered = render_openhands(registry_doc)
-    except ValueError as exc:
-        print(str(exc))
-        return 1
-
-    if args.check:
-        tier_profiles_path = Path(args.tier_profiles)
-        if not tier_profiles_path.exists():
-            print("no such file: %s" % tier_profiles_path)
-            return 1
-        current = load(tier_profiles_path)
-        problems = openhands_diff(rendered, current)
-        if problems:
-            for key in problems:
-                print("differs: %s" % key)
-            return 1
-        print("ok: render openhands matches %s" % tier_profiles_path)
-        return 0
-
-    text = render_json(rendered)
-    if args.out:
-        _write_lf(args.out, text)
-        print("wrote %s" % args.out)
-    else:
-        sys.stdout.write(text)
-    return 0
-
-
 def _cmd_render_models_doc(args) -> int:
     registry_doc = load(args.registry)
     rendered = render_models_doc(registry_doc)
@@ -4339,7 +4014,7 @@ def main(argv=None) -> int:
         help="exit 1 if a managed block differs byte-for-byte from --config")
 
     ide_parser = render_targets.add_parser(
-        "ide", help="render catalog/ide-models.json (opencode/OpenHands model lists)")
+        "ide", help="render catalog/ide-models.json (opencode/opencode model lists)")
     ide_parser.add_argument(
         "--registry", default=str(DEFAULT_REGISTRY_PATH),
         help="registry JSON to render from (default: %(default)s)")
@@ -4352,21 +4027,6 @@ def main(argv=None) -> int:
     ide_parser.add_argument(
         "--ide-models", dest="ide_models", default=str(DEFAULT_IDE_MODELS_PATH),
         help="today's ide-models.json to compare against, --check only (default: %(default)s)")
-
-    openhands_parser = render_targets.add_parser(
-        "openhands", help="render configuration/openhands/tier-profiles.json")
-    openhands_parser.add_argument(
-        "--registry", default=str(DEFAULT_REGISTRY_PATH),
-        help="registry JSON to render from (default: %(default)s)")
-    openhands_parser.add_argument(
-        "--out", default=None,
-        help="write the render here instead of stdout (never the real tier-profiles.json)")
-    openhands_parser.add_argument(
-        "--check", action="store_true",
-        help="exit 1 if the render differs semantically from --tier-profiles")
-    openhands_parser.add_argument(
-        "--tier-profiles", dest="tier_profiles", default=str(DEFAULT_TIER_PROFILES_PATH),
-        help="today's tier-profiles.json to compare against, --check only (default: %(default)s)")
 
     models_doc_parser = render_targets.add_parser(
         "models-doc", help="render docs/models.md's AUTOOS-MANAGED models-doc table")
@@ -4398,8 +4058,6 @@ def main(argv=None) -> int:
             return _cmd_render_litellm(args)
         if args.target == "ide":
             return _cmd_render_ide(args)
-        if args.target == "openhands":
-            return _cmd_render_openhands(args)
         if args.target == "models-doc":
             return _cmd_render_models_doc(args)
         return 2

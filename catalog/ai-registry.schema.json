@@ -401,7 +401,7 @@
     },
     "surface": {
       "type": "object",
-      "description": "One of routes.<id>.surfaces['omniroute'|'litellm'|'opencode'|'openhands'] (spec 3.1: display name, context/output declared, effort default, OpenHands profile fields). Keyed by gateway (omniroute/litellm) here, per catalog/ide-models.json's own shape, with the exposing UI surfaces nested under 'clients' - see mapping doc Open choices.",
+      "description": "One of routes.<id>.surfaces['omniroute'|'litellm'|'opencode'] (spec 3.1: display name, context/output declared, effort default). Keyed by gateway (omniroute/litellm) here, per catalog/ide-models.json's own shape, with the exposing UI surfaces nested under 'clients' - see mapping doc Open choices.",
       "additionalProperties": false,
       "properties": {
         "clients": { "type": "array", "items": { "type": "string" } },
@@ -416,15 +416,7 @@
           "description": "combos.json's coarse display string ('1M'/'128k'/'200k') for the omniroute surface - a picker/compaction convention, not the model's real window (see docs/models.md)."
         },
         "output": { "type": "integer", "minimum": 0 },
-        "effort_default": { "type": ["string", "null"] },
-        "openhands_profile": {
-          "type": "object",
-          "description": "configuration/openhands/tier-profiles.json fields for this surface (max_input_tokens, max_output_tokens, reasoning, and gateway/base_url when the profile bypasses the default gateway)."
-        },
-        "direct_profile": {
-          "type": "object",
-          "description": "An OpenHands profile with no ide-models.json surface counterpart (e.g. the direct-OpenRouter spark profile with the full effort ladder)."
-        }
+        "effort_default": { "type": ["string", "null"] }
       }
     },
     "route": {

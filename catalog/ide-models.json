@@ -8,12 +8,10 @@
       "output": 32768,
       "surfaces": {
         "omniroute": [
-          "opencode",
-          "openhands"
+          "opencode"
         ],
         "litellm": [
-          "opencode",
-          "openhands"
+          "opencode"
         ]
       }
     },
@@ -29,8 +27,7 @@
       ],
       "surfaces": {
         "omniroute": [
-          "opencode",
-          "openhands"
+          "opencode"
         ]
       }
     },
@@ -52,12 +49,10 @@
       "output": 32768,
       "surfaces": {
         "omniroute": [
-          "opencode",
-          "openhands"
+          "opencode"
         ],
         "litellm": [
-          "opencode",
-          "openhands"
+          "opencode"
         ]
       }
     },
@@ -68,12 +63,10 @@
       "output": 32768,
       "surfaces": {
         "omniroute": [
-          "opencode",
-          "openhands"
+          "opencode"
         ],
         "litellm": [
-          "opencode",
-          "openhands"
+          "opencode"
         ]
       }
     },
@@ -89,8 +82,7 @@
       ],
       "surfaces": {
         "omniroute": [
-          "opencode",
-          "openhands"
+          "opencode"
         ]
       }
     },
@@ -112,12 +104,10 @@
       "output": 32768,
       "surfaces": {
         "omniroute": [
-          "opencode",
-          "openhands"
+          "opencode"
         ],
         "litellm": [
-          "opencode",
-          "openhands"
+          "opencode"
         ]
       }
     },
@@ -128,8 +118,7 @@
       "output": 32768,
       "surfaces": {
         "omniroute": [
-          "opencode",
-          "openhands"
+          "opencode"
         ]
       }
     },
@@ -156,8 +145,7 @@
       "output": 32768,
       "surfaces": {
         "omniroute": [
-          "opencode",
-          "openhands"
+          "opencode"
         ]
       }
     },
@@ -168,12 +156,10 @@
       "output": 16384,
       "surfaces": {
         "omniroute": [
-          "opencode",
-          "openhands"
+          "opencode"
         ],
         "litellm": [
-          "opencode",
-          "openhands"
+          "opencode"
         ]
       }
     },
@@ -189,8 +175,7 @@
       ],
       "surfaces": {
         "omniroute": [
-          "opencode",
-          "openhands"
+          "opencode"
         ]
       }
     },
@@ -212,12 +197,10 @@
       "output": 16384,
       "surfaces": {
         "omniroute": [
-          "opencode",
-          "openhands"
+          "opencode"
         ],
         "litellm": [
-          "opencode",
-          "openhands"
+          "opencode"
         ]
       }
     },
@@ -228,8 +211,7 @@
       "output": 16384,
       "surfaces": {
         "omniroute": [
-          "opencode",
-          "openhands"
+          "opencode"
         ]
       }
     },
@@ -240,8 +222,7 @@
       "output": 16384,
       "surfaces": {
         "omniroute": [
-          "opencode",
-          "openhands"
+          "opencode"
         ]
       }
     },
@@ -344,8 +325,7 @@
       "output": 4096,
       "surfaces": {
         "omniroute": [
-          "opencode",
-          "openhands"
+          "opencode"
         ],
         "litellm": [
           "opencode"
@@ -378,8 +358,7 @@
       ],
       "surfaces": {
         "omniroute": [
-          "opencode",
-          "openhands"
+          "opencode"
         ]
       }
     },

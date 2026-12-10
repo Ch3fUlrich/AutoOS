@@ -8,9 +8,7 @@ model ids each surface offers, their display names and their token windows
 A4c) - catalog/ide-models.json itself is rendered from catalog/ai-registry.json
 (do not edit; regenerate with `python3 tools/registry.py render ide
 --out catalog/ide-models.json`). Before that file existed, the same list was hand-maintained
-in about eight places and drifted: the 1M tier was 1000000 in opencode.jsonc,
-1048576 in the tier profiles, 128000 in
-configuration/openhands/config.toml, with three different output budgets.
+in several places and drifted.
 --catalog reads catalog/ide-models.json's own shape directly instead (an
 explicit override kept for anyone still relying on that file rather than the
 registry) - the V1 OpenCode writer in lib/ still reads catalog/ide-
@@ -24,7 +22,7 @@ are addressed by their direct gateway leg `mimo/mimo-v2.6-*` while their key
 and the combo keep the bare route id) and the id itself otherwise, which is
 what every other entry has always written.
 
-This tool regenerates the static copies:
+This tool regenerates the static copy:
 
   opencode.jsonc
       ONLY the lines between two whole-line markers inside each gateway
@@ -40,25 +38,14 @@ This tool regenerates the static copies:
       generated entry gets a trailing comma only when a hand-written entry
       follows the END marker, and the line before START must already end in
       `{` or `,`. The result is parsed before anything is written.
-  configuration/openhands/tier-profiles.json
-      max_input_tokens / max_output_tokens of every omniroute (bare id) / litellm- tier.
-      Membership is checked both ways against the catalog's `openhands`
-      surface but never rewritten: the spec's ORDER is the OpenHands push
-      priority (the app keeps at most 10 profiles), a human decision.
-  configuration/openhands/config.toml
-      the max_input_tokens / max_output_tokens lines of every [llm] /
-      [llm.*] table whose model is openai/<catalog id>. Tables without those
-      lines are left without them; a table naming a model the catalog does
-      not know is reported (WARNING, stderr) and left untouched.
-
-Everything else in those files - comments, prose, hand entries, whitespace -
+Everything else in that file - comments, prose, hand entries, whitespace -
 is left byte-for-byte untouched, and the newline style is preserved, so a
 re-run is byte-identical.
 
 Usage:
     python3 tools/sync-ide-models.py [--check] [--quiet]
         [--registry PATH | --catalog PATH]
-        [--opencode PATH] [--tier-profiles PATH] [--openhands-toml PATH]
+        [--opencode PATH]
 
     (default)   rewrite the managed parts in place; report what changed
     --check     change nothing; exit 1 with a unified diff when drifted
@@ -70,9 +57,8 @@ Exit codes:
     1   drifted (--check only)
     2   unusable input: a marker missing, doubled or mismatched, a comma the
         region cannot be spliced next to, a catalog entry that fails
-        validation, opencode.jsonc or the tier spec naming a model the
-        catalog does not offer there, or an unreadable file. Nothing is
-        written. (A config.toml table with an unknown model only warns.)
+        validation, opencode.jsonc naming a model the catalog does not
+        offer there, or an unreadable file. Nothing is written.
 """
 
 from __future__ import annotations
@@ -94,7 +80,7 @@ from registry_loader import load_registry_tool  # noqa: E402 - tools/ added abov
 
 ROOT = Path(__file__).resolve().parent.parent
 GATEWAYS = ("omniroute", "litellm")
-SURFACES = ("opencode", "openhands")
+SURFACES = ("opencode",)
 REQUIRED = {"id": str, "name": str, "context": int, "output": int, "surfaces": dict}
 
 START = "// AUTOOS-MANAGED-START"
@@ -366,109 +352,10 @@ def rewrite_opencode(text, models, warn=None):
     return new_text, changed
 
 
-# ------------------------------------------------------- tier-profiles.json
-
-
-def tier_profile_id(gateway, mid):
-    """PREFIX-STRIP 2026-10-14: omniroute tiers carry the bare route id."""
-    return mid if gateway == "omniroute" else f"{gateway}-{mid}"
-
-
-def rewrite_tier_profiles(text, models, warn=None):
-    """(new_text, changed): mirror token windows, check membership both ways."""
-    try:
-        spec = json.loads(text)
-        tiers = spec["tiers"]
-    except (ValueError, KeyError, TypeError) as exc:
-        raise ConfigError(f"tier-profiles.json: {exc}") from exc
-    by_id = {m["id"]: m for m in models}
-    seen = set()
-    for tier in tiers:
-        gateway = tier.get("gateway", "omniroute")
-        if gateway not in GATEWAYS:
-            continue  # a direct-provider tier (openrouter): the registry models own it
-        model_ref = str(tier.get("model", ""))
-        mid = model_ref[len("openai/"):] if model_ref.startswith("openai/") else None
-        m = by_id.get(mid)
-        if m is None or "openhands" not in m["surfaces"].get(gateway, ()):
-            raise ConfigError(
-                f"tier-profiles.json: {tier.get('id')} names {model_ref!r}, which "
-                f"catalog/ide-models.json does not offer to openhands through {gateway}")
-        if tier.get("id") != tier_profile_id(gateway, mid):
-            raise ConfigError(
-                f"tier-profiles.json: {tier.get('id')} should be named {tier_profile_id(gateway, mid)}")
-        tier["max_input_tokens"] = m["context"]
-        tier["max_output_tokens"] = m["output"]
-        seen.add(tier["id"])
-    for gateway in GATEWAYS:
-        for m in offered(models, gateway, "openhands"):
-            if tier_profile_id(gateway, m['id']) not in seen:
-                raise ConfigError(
-                    f"tier-profiles.json has no {tier_profile_id(gateway, m['id'])} but the catalog offers it to "
-                    "openhands - add it where it belongs in the push order (or drop the surface)")
-    newline = "\r\n" if "\r\n" in text else "\n"
-    new_text = json.dumps(spec, indent=2, ensure_ascii=False).replace("\n", newline) + newline
-    return new_text, new_text != text
-
-
-# ---------------------------------------------------------------- config.toml
-
-_TABLE_RE = re.compile(r"^\s*\[([^\[\]]+)\]\s*(#.*)?$")
-_MODEL_RE = re.compile(r'^\s*model\s*=\s*"openai/([^"]+)"\s*(#.*)?$')
-_TOKENS_RE = re.compile(r"^(\s*(max_input_tokens|max_output_tokens)\s*=\s*)\d+(.*)$")
-
-
-def rewrite_openhands_toml(text, models, warn=None):
-    """(new_text, changed): the token lines of [llm] / [llm.*] tables.
-
-    A table whose openai/<id> the catalog does not know is the user's own
-    dev-path entry: `warn` is told and the table is left untouched - one
-    unknown model must not stop the sync of every other surface.
-    """
-    by_id = {m["id"]: m for m in models}
-    lines = text.splitlines()
-    # Pass 1: which catalog model each llm table names.
-    table_model, current = {}, None
-    for n, line in enumerate(lines):
-        table = _TABLE_RE.match(line)
-        if table:
-            name = table.group(1).strip()
-            current = name if name == "llm" or name.startswith("llm.") else None
-            continue
-        model = _MODEL_RE.match(line) if current else None
-        if model:
-            if model.group(1) in by_id:
-                table_model[current] = by_id[model.group(1)]
-            elif warn is not None:
-                warn(f"[{current}] line {n + 1}: openai/{model.group(1)} is not in "
-                     "catalog/ide-models.json - that table is left untouched")
-    # Pass 2: rewrite the numbers in place.
-    changed, current = False, None
-    for n, line in enumerate(lines):
-        table = _TABLE_RE.match(line)
-        if table:
-            current = table.group(1).strip()
-            continue
-        tokens = _TOKENS_RE.match(line)
-        m = table_model.get(current) if tokens else None
-        if m is None:
-            continue
-        value = m["context"] if tokens.group(2) == "max_input_tokens" else m["output"]
-        new = f"{tokens.group(1)}{value}{tokens.group(3)}"
-        if new != line:
-            lines[n] = new
-            changed = True
-    newline = "\r\n" if "\r\n" in text else "\n"
-    trailing = newline if text.endswith(("\n", "\r\n")) else ""
-    return newline.join(lines) + trailing, changed
-
-
 # ----------------------------------------------------------------------- CLI
 
 TARGETS = (
     ("opencode", "opencode.jsonc", rewrite_opencode),
-    ("tier_profiles", "configuration/openhands/tier-profiles.json", rewrite_tier_profiles),
-    ("openhands_toml", "configuration/openhands/config.toml", rewrite_openhands_toml),
 )
 
 
@@ -507,10 +394,6 @@ def parse_args(argv):
                         help="an ide-models.json-shaped file to read directly instead of "
                              "rendering --registry (default: not used)")
     parser.add_argument("--opencode", default=None, help="default: opencode.jsonc")
-    parser.add_argument("--tier-profiles", default=None,
-                        help="default: configuration/openhands/tier-profiles.json")
-    parser.add_argument("--openhands-toml", default=None,
-                        help="default: configuration/openhands/config.toml")
     return parser.parse_args(argv)
 
 
@@ -524,10 +407,6 @@ def main(argv=None):
     source = catalog if catalog is not None else registry_path
     paths = {
         "opencode": Path(args.opencode) if args.opencode else ROOT / "opencode.jsonc",
-        "tier_profiles": Path(args.tier_profiles) if args.tier_profiles
-        else ROOT / "configuration" / "openhands" / "tier-profiles.json",
-        "openhands_toml": Path(args.openhands_toml) if args.openhands_toml
-        else ROOT / "configuration" / "openhands" / "config.toml",
     }
     # Every target is computed before any is written: one unusable file
     # leaves all of them untouched.

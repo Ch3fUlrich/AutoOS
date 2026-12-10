@@ -12,13 +12,13 @@ and gate drift in CI::
     python3 tools/launch_profiles.py render --check
 
 A new small module rather than a ``lib/agent_harness.py`` subcommand, on
-single-responsibility grounds: that generator renders opencode/OpenHands
+single-responsibility grounds: that generator renders opencode
 configs consumed by the *installers*, while these profiles are Claude Code
 ``--settings`` inputs consumed (phase 2) by the *spawner* - a different
 output surface, a different consumer, and a HIGH control-plane review
 cadence. The render/``--check`` style follows ``tools/registry.py`` and
-``lib/agent_harness.py`` ``vendor --check`` (exit 1 naming each differing
-file). The harness file is read, never written (phase 1 reads
+``lib/agent_harness.py`` (exit 1 naming each differing
+file on --check). The harness file is read, never written (phase 1 reads
 ``catalog/agent-harness.json`` fences; out of scope).
 
 Settings shape (review round 1 - the shape the CLI actually reads): Claude
