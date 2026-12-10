@@ -973,22 +973,16 @@ if it "route_detected_clis_to_gateway: a failing Claude routing step is recorded
     fi
 fi
 
-# ─── OpenHands: repo skills mirrored per skill, idempotent settings writer ──
-# oh_setup_run <home> <repo> [fn]: setup_openhands_config (or `fn`) in a hermetic
-# subshell - scratch HOME and AUTOOS_ROOT, no gateway or provider key, no network
-# - with stdout and stderr merged. AUTOOS_KEYS_FILE points at a file that does not
-# exist so the repo's own keys file is never consulted.
-oh_setup_run() {
-    local home="$1" repo="$2" fn="${3:-setup_openhands_config}"
+# ─── Skill links: repo skills mirrored per skill, idempotent ─────────────────
+# skill_link_run <home> <repo>: link_skill_dirs from <repo>/.agents/skills into
+# <home>/.config/opencode/skills in a hermetic subshell (scratch HOME, no
+# network), stdout and stderr merged.
+skill_link_run() {
+    local home="$1" repo="$2"
     mkdir -p "$home"
     (
         SYS_HOME="$home"; AUTOOS_DRY_RUN=0
-        if [[ -n "$repo" ]]; then AUTOOS_ROOT="$repo"; else unset AUTOOS_ROOT; fi
-        unset META_API_KEY MUSE_API_KEY DEEPSEEK_API_KEY OPENROUTER_API_KEY CONTEXT7_API_KEY OMNIGRAPH_TOKEN
-        unset AUTOOS_OMNIROUTE_KEY LITELLM_MASTER_KEY AUTOOS_LITELLM_API_KEY
-        export AUTOOS_KEYS_FILE="$home/no-keys.yml"
-        curl() { return 6; }
-        "$fn"
+        link_skill_dirs "$repo/.agents/skills" "$home/.config/opencode/skills" || true
     ) 2>&1
 }
 
@@ -1004,10 +998,10 @@ oh_skill_repo() {
     printf 'not a skill\n' >"$repo/.agents/skills/nofile/README.md"
 }
 
-if it "openhands: links every repo skill into ~/.openhands/skills"; then
+if it "skill links: links every repo skill into ~/.config/opencode/skills"; then
     tmp="$(mktemp -d)"; oh_skill_repo "$tmp/repo"
-    out="$(oh_setup_run "$tmp/home" "$tmp/repo")"
-    dest="$tmp/home/.openhands/skills"; problems=""
+    out="$(skill_link_run "$tmp/home" "$tmp/repo")"
+    dest="$tmp/home/.config/opencode/skills"; problems=""
     { [[ -d "$dest" && ! -L "$dest" ]] || problems+="[$dest is not a real directory] "; }
     for n in alpha beta; do
         [[ -L "$dest/$n" && "$(readlink "$dest/$n")" == "$tmp/repo/.agents/skills/$n" ]] \
@@ -1020,12 +1014,12 @@ if it "openhands: links every repo skill into ~/.openhands/skills"; then
     if [[ -z "$problems" ]]; then pass; else fail "$problems"; fi
 fi
 
-if it "openhands: a second run reports skipped and changes nothing"; then
+if it "skill links: a second run reports skipped and changes nothing"; then
     tmp="$(mktemp -d)"; oh_skill_repo "$tmp/repo"
-    oh_setup_run "$tmp/home" "$tmp/repo" >/dev/null
-    dest="$tmp/home/.openhands/skills"
+    skill_link_run "$tmp/home" "$tmp/repo" >/dev/null
+    dest="$tmp/home/.config/opencode/skills"
     before="$(stat -c '%y' "$dest"; readlink "$dest/alpha" "$dest/beta")"
-    out="$(oh_setup_run "$tmp/home" "$tmp/repo")"
+    out="$(skill_link_run "$tmp/home" "$tmp/repo")"
     after="$(stat -c '%y' "$dest"; readlink "$dest/alpha" "$dest/beta")"
     problems=""
     [[ "$before" == "$after" ]] || problems+="[the skills directory or a link changed: $before -> $after] "
@@ -1035,16 +1029,16 @@ if it "openhands: a second run reports skipped and changes nothing"; then
     if [[ -z "$problems" ]]; then pass; else fail "$problems"; fi
 fi
 
-if it "openhands: keeps a user's own skill"; then
+if it "skill links: keeps a user's own skill"; then
     tmp="$(mktemp -d)"; oh_skill_repo "$tmp/repo"
-    dest="$tmp/home/.openhands/skills"
+    dest="$tmp/home/.config/opencode/skills"
     mkdir -p "$dest/alpha" "$dest/mine"
     printf 'my own alpha\n' >"$dest/alpha/SKILL.md"
     printf 'my own skill\n'  >"$dest/mine/SKILL.md"
     ln -s /nonexistent-user-skill "$dest/foreign"
     snap() { ( cd "$dest" && find alpha mine -type f -exec sha256sum {} + | sort; readlink foreign; ls -A ) ; }
     before="$(snap)"
-    out="$(oh_setup_run "$tmp/home" "$tmp/repo")"
+    out="$(skill_link_run "$tmp/home" "$tmp/repo")"
     after="$(snap)"
     problems=""
     [[ -d "$dest/alpha" && ! -L "$dest/alpha" ]] || problems+="[the user's own alpha is no longer a real directory] "
@@ -1055,14 +1049,14 @@ if it "openhands: keeps a user's own skill"; then
     if [[ -z "$problems" ]]; then pass; else fail "$problems"; fi
 fi
 
-if it "openhands: repairs a dangling link into the repo"; then
+if it "skill links: repairs a dangling link into the repo"; then
     tmp="$(mktemp -d)"; oh_skill_repo "$tmp/repo"
-    dest="$tmp/home/.openhands/skills"; mkdir -p "$dest"
+    dest="$tmp/home/.config/opencode/skills"; mkdir -p "$dest"
     # Ours: the exact shape link_skill_dirs creates (<checkout>/.agents/skills/<name>)
     # into a checkout that has since moved or been renamed, so it dangles.
     ln -s "$tmp/moved-checkout/.agents/skills/alpha" "$dest/alpha"
     ln -s /nonexistent-elsewhere/beta "$dest/beta"                 # not ours, dangling: hands off
-    out="$(oh_setup_run "$tmp/home" "$tmp/repo")"
+    out="$(skill_link_run "$tmp/home" "$tmp/repo")"
     problems=""
     [[ "$(readlink "$dest/alpha")" == "$tmp/repo/.agents/skills/alpha" ]] || problems+="[alpha still points at $(readlink "$dest/alpha")] "
     [[ -f "$dest/alpha/SKILL.md" ]] || problems+="[alpha does not resolve after the repair] "
@@ -1076,12 +1070,12 @@ fi
 # has the exact shape .../.agents/skills/<name> for the same skill. A live link,
 # or a dangling one of another shape, is the user's and stays as it is - even
 # when it points inside the repo's own .agents directory.
-if it "openhands: a live link of your own into .agents/custom is kept"; then
+if it "skill links: a live link of your own into .agents/custom is kept"; then
     tmp="$(mktemp -d)"; oh_skill_repo "$tmp/repo"
-    dest="$tmp/home/.openhands/skills"; mkdir -p "$dest" "$tmp/repo/.agents/custom/alpha"
+    dest="$tmp/home/.config/opencode/skills"; mkdir -p "$dest" "$tmp/repo/.agents/custom/alpha"
     printf 'my own alpha\n' >"$tmp/repo/.agents/custom/alpha/SKILL.md"
     ln -s "$tmp/repo/.agents/custom/alpha" "$dest/alpha"           # live, inside the repo's .agents, not our shape
-    out="$(oh_setup_run "$tmp/home" "$tmp/repo")"
+    out="$(skill_link_run "$tmp/home" "$tmp/repo")"
     problems=""
     [[ "$(readlink "$dest/alpha")" == "$tmp/repo/.agents/custom/alpha" ]] || problems+="[the user's live link now points at $(readlink "$dest/alpha")] "
     [[ "$(cat "$dest/alpha/SKILL.md" 2>/dev/null)" == "my own alpha" ]] || problems+="[alpha no longer resolves to the user's own skill] "
@@ -1092,9 +1086,9 @@ if it "openhands: a live link of your own into .agents/custom is kept"; then
     if [[ -z "$problems" ]]; then pass; else fail "$problems"; fi
 fi
 
-if it "openhands: a live link into another checkout's skills is kept"; then
+if it "skill links: a live link into another checkout's skills is kept"; then
     tmp="$(mktemp -d)"; oh_skill_repo "$tmp/repo"
-    dest="$tmp/home/.openhands/skills"; mkdir -p "$dest"
+    dest="$tmp/home/.config/opencode/skills"; mkdir -p "$dest"
     # Another checkout with the same skills layout. One sits beside this repo,
     # one is nested under this repo's own .agents directory (a worktree kept
     # there): both are live and both have the shape we would create.
@@ -1102,7 +1096,7 @@ if it "openhands: a live link into another checkout's skills is kept"; then
     oh_skill_repo "$tmp/repo/.agents/nested"
     ln -s "$tmp/repo/.agents/nested/.agents/skills/alpha" "$dest/alpha"
     ln -s "$tmp/other/.agents/skills/beta" "$dest/beta"
-    out="$(oh_setup_run "$tmp/home" "$tmp/repo")"
+    out="$(skill_link_run "$tmp/home" "$tmp/repo")"
     problems=""
     [[ "$(readlink "$dest/alpha")" == "$tmp/repo/.agents/nested/.agents/skills/alpha" ]] || problems+="[the link into the nested checkout now points at $(readlink "$dest/alpha")] "
     [[ "$(readlink "$dest/beta")" == "$tmp/other/.agents/skills/beta" ]] || problems+="[the link into the other checkout now points at $(readlink "$dest/beta")] "
@@ -1111,12 +1105,12 @@ if it "openhands: a live link into another checkout's skills is kept"; then
     if [[ -z "$problems" ]]; then pass; else fail "$problems"; fi
 fi
 
-if it "openhands: a dangling link of another shape is kept"; then
+if it "skill links: a dangling link of another shape is kept"; then
     tmp="$(mktemp -d)"; oh_skill_repo "$tmp/repo"
-    dest="$tmp/home/.openhands/skills"; mkdir -p "$dest"
+    dest="$tmp/home/.config/opencode/skills"; mkdir -p "$dest"
     ln -s /nonexistent/other/alpha "$dest/alpha"                    # dangling, outside the repo
     ln -s "$tmp/repo/.agents/skills/beta-renamed" "$dest/beta"      # dangling, inside the repo, not the shape of beta
-    out="$(oh_setup_run "$tmp/home" "$tmp/repo")"
+    out="$(skill_link_run "$tmp/home" "$tmp/repo")"
     problems=""
     [[ "$(readlink "$dest/alpha")" == "/nonexistent/other/alpha" ]] || problems+="[the dangling link outside the repo now points at $(readlink "$dest/alpha")] "
     [[ "$(readlink "$dest/beta")" == "$tmp/repo/.agents/skills/beta-renamed" ]] || problems+="[the dangling link of another shape now points at $(readlink "$dest/beta")] "
@@ -1125,14 +1119,14 @@ if it "openhands: a dangling link of another shape is kept"; then
     if [[ -z "$problems" ]]; then pass; else fail "$problems"; fi
 fi
 
-if it "openhands: an existing whole-dir symlink is not written through"; then
+if it "skill links: an existing whole-dir symlink is not written through"; then
     tmp="$(mktemp -d)"; oh_skill_repo "$tmp/repo"
-    mkdir -p "$tmp/clone-skills" "$tmp/home/.openhands"
-    ln -s "$tmp/clone-skills" "$tmp/home/.openhands/skills"     # the old whole-dir layout
+    mkdir -p "$tmp/clone-skills" "$tmp/home/.config/opencode"
+    ln -s "$tmp/clone-skills" "$tmp/home/.config/opencode/skills"     # the old whole-dir layout
     repo_before="$(ls -A "$tmp/repo/.agents/skills")"
-    out="$(oh_setup_run "$tmp/home" "$tmp/repo")"
+    out="$(skill_link_run "$tmp/home" "$tmp/repo")"
     problems=""
-    [[ "$(readlink "$tmp/home/.openhands/skills")" == "$tmp/clone-skills" ]] || problems+="[the whole-dir link was changed] "
+    [[ "$(readlink "$tmp/home/.config/opencode/skills")" == "$tmp/clone-skills" ]] || problems+="[the whole-dir link was changed] "
     [[ -z "$(ls -A "$tmp/clone-skills")" ]] || problems+="[links were written through it into the clone: $(ls -A "$tmp/clone-skills" | tr '\n' ' ')] "
     [[ "$(ls -A "$tmp/repo/.agents/skills")" == "$repo_before" ]] || problems+="[the repo's skills directory gained entries] "
     [[ "$(grep -c 'rm ' <<<"$out")" == 1 ]] || problems+="[expected one warning naming the rm command, got $(grep -c 'rm ' <<<"$out")] "
@@ -1140,148 +1134,14 @@ if it "openhands: an existing whole-dir symlink is not written through"; then
     if [[ -z "$problems" ]]; then pass; else fail "$problems"; fi
 fi
 
-if it "openhands: a dry run links nothing"; then
+if it "skill links: a dry run links nothing"; then
     tmp="$(mktemp -d)"; oh_skill_repo "$tmp/repo"
-    out="$( ( AUTOOS_DRY_RUN=1; link_skill_dirs "$tmp/repo/.agents/skills" "$tmp/home/.openhands/skills" ) 2>&1 )"
+    out="$( ( AUTOOS_DRY_RUN=1; link_skill_dirs "$tmp/repo/.agents/skills" "$tmp/home/.config/opencode/skills" ) 2>&1 )"
     problems=""
     [[ ! -e "$tmp/home" ]] || problems+="[a dry run created $tmp/home] "
     [[ "$out" == *"would link"* ]] || problems+="[no 'would link' line: $out] "
     rm -rf "$tmp"
     if [[ -z "$problems" ]]; then pass; else fail "$problems"; fi
-fi
-
-if it "openhands: second run of the settings writer takes no backup and reports unchanged"; then
-    tmp="$(mktemp -d)"
-    oh="$tmp/home/.openhands"
-    # Name, size and mtime of every backup: a bare count cannot tell a skipped
-    # second run from one that overwrote a same-second backup.
-    oh_backups() { find "$oh" -maxdepth 1 -name 'settings.json.autoos-backup-*' -printf '%f %s %T@\n' | sort; }
-    oh_setup_run "$tmp/home" "" >/dev/null
-    b1="$(oh_backups)"
-    sum1="$(sha256sum "$oh/settings.json" | cut -d' ' -f1)"
-    prof1="$(stat -c '%y' "$oh/profiles/openrouter-free.json")"
-    out="$(oh_setup_run "$tmp/home" "")"
-    b2="$(oh_backups)"
-    sum2="$(sha256sum "$oh/settings.json" | cut -d' ' -f1)"
-    prof2="$(stat -c '%y' "$oh/profiles/openrouter-free.json")"
-    problems=""
-    [[ "$b1" == "$b2" ]] || problems+="[the second run took or overwrote a settings.json backup: {$b1} -> {$b2}] "
-    [[ "$sum1" == "$sum2" ]] || problems+="[the second run rewrote settings.json] "
-    [[ "$prof1" == "$prof2" ]] || problems+="[the second run rewrote an identical profile] "
-    [[ "$out" == *unchanged* ]] || problems+="[the second run never says unchanged] "
-    [[ "$out" != *"written to"* ]] || problems+="[the second run still says 'written to'] "
-    rm -rf "$tmp"
-    if [[ -z "$problems" ]]; then pass; else fail "$problems"; fi
-fi
-
-if it "openhands: a BOM'd settings.json keeps the user's keys"; then
-    tmp="$(mktemp -d)"
-    mkdir -p "$tmp/home/.openhands"
-    printf '\xef\xbb\xbf{"custom_user_key": "keep-me", "schema_version": 2}' >"$tmp/home/.openhands/settings.json"
-    oh_setup_run "$tmp/home" "" >/dev/null
-    got="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1], encoding="utf-8-sig")); print(d.get("custom_user_key"), "agent_settings" in d)' "$tmp/home/.openhands/settings.json" 2>&1)"
-    rm -rf "$tmp"
-    assert_eq "$got" "keep-me True"
-fi
-
-if it "openhands: a backup of settings.json never overwrites an earlier one"; then
-    tmp="$(mktemp -d)"
-    oh="$tmp/home/.openhands"; mkdir -p "$oh"
-    seed1='{"user_key": "first original"}'
-    seed2='{"user_key": "second original"}'
-    printf '%s' "$seed1" >"$oh/settings.json"
-    oh_setup_run "$tmp/home" "" >/dev/null
-    printf '%s' "$seed2" >"$oh/settings.json"
-    oh_setup_run "$tmp/home" "" >/dev/null
-    have1=0; have2=0; b=""
-    for b in "$oh"/settings.json.autoos-backup-*; do
-        [[ -f "$b" ]] || continue
-        [[ "$(cat "$b")" == "$seed1" ]] && have1=1
-        [[ "$(cat "$b")" == "$seed2" ]] && have2=1
-    done
-    rm -rf "$tmp"
-    if (( have1 && have2 )); then pass
-    else fail "a backup holding the user's file was overwritten (first original kept: $have1, second original kept: $have2)"; fi
-fi
-
-# A python step that fails writes nothing, and the function must say so instead
-# of printing its success line. python3 is stubbed in a subshell (the function
-# lookup wins over PATH), failing only the one call under test and passing the
-# rest through to the real interpreter.
-if it "openhands: a failing settings writer is reported, not called written"; then
-    tmp="$(mktemp -d)"
-    oh="$tmp/home/.openhands"; mkdir -p "$oh"
-    printf '%s' '{"user_key": "mine"}' >"$oh/settings.json"
-    before="$(sha256sum "$oh/settings.json" | cut -d' ' -f1)"
-    out="$(
-        python3() {
-            # The settings/profiles script: "python3 - <openhands dir> <secrets> <models>" on stdin.
-            if [[ "${1:-}" == "-" && "${2:-}" == */.openhands ]]; then
-                cat >/dev/null; echo "stub: the settings script failed" >&2; return 1
-            fi
-            command python3 "$@"
-        }
-        oh_setup_run "$tmp/home" ""
-    )"
-    after="$(sha256sum "$oh/settings.json" | cut -d' ' -f1)"
-    problems=""
-    [[ "$before" == "$after" ]] || problems+="[settings.json changed although its writer failed] "
-    ! compgen -G "$oh/settings.json.autoos-backup-*" >/dev/null || problems+="[a backup was taken for a file that was not written] "
-    [[ "$out" == *"not written to $oh/settings.json"* ]] || problems+="[no warning naming $oh/settings.json, output ends: $(tail -n 3 <<<"$out")] "
-    [[ "$out" != *"configuration and profiles written to"* ]] || problems+="[the success line was printed after the writer failed] "
-    [[ "$out" != *"configuration unchanged"* ]] || problems+="[the 'unchanged' line was printed after the writer failed] "
-    [[ "$out" != *"agent-harness openhands: "* ]] || problems+="[the agent harness ran after the writer failed and may have created settings.json content of its own] "
-    rm -rf "$tmp"
-    if [[ -z "$problems" ]]; then pass; else fail "$problems"; fi
-fi
-
-if it "openhands: a failing agent harness is reported, not called written"; then
-    tmp="$(mktemp -d)"
-    out="$(
-        python3() {
-            if [[ "${1:-}" == */lib/agent_harness.py ]]; then
-                echo "stub: the harness failed" >&2; return 1
-            fi
-            command python3 "$@"
-        }
-        oh_setup_run "$tmp/home" ""
-    )"
-    problems=""
-    [[ "$out" == *"agent harness not applied to OpenHands (exit 1)"* ]] || problems+="[no warning for the failed agent harness, output ends: $(tail -n 3 <<<"$out")] "
-    [[ "$out" != *"configuration and profiles written to"* ]] || problems+="[the success line was printed after the agent harness failed] "
-    [[ "$out" != *"configuration unchanged"* ]] || problems+="[the 'unchanged' line was printed after the agent harness failed] "
-    [[ "$out" == *"only partly applied"* ]] || problems+="[the final message does not say the configuration is partial, output ends: $(tail -n 3 <<<"$out")] "
-    [[ -f "$tmp/home/.openhands/settings.json" ]] || problems+="[the settings writer itself no longer ran] "
-    rm -rf "$tmp"
-    if [[ -z "$problems" ]]; then pass; else fail "$problems"; fi
-fi
-
-# A warning alone is not a result: setup.sh folds autoos_record_failure ids into
-# the summary, and an unwarned refusal leaves nothing to fold, so the component
-# still reads "installed" while its harness was never applied. Both writers take
-# their id from run_post_install (AUTOOS_POST_COMPONENT), because one function
-# serves two catalog ids for OpenCode.
-if it "a refused agent harness records OpenHands as failed"; then
-    tmp="$(mktemp -d)"
-    oh_report_recorded() {
-        run_post_install setup_openhands_config openhands
-        printf 'recorded: %s\n' "${AUTOOS_EXTRA_FAILURES[*]:-}"
-    }
-    out="$(
-        python3() {
-            if [[ "${1:-}" == */lib/agent_harness.py ]]; then
-                echo "stub: the harness failed" >&2; return 1
-            fi
-            command python3 "$@"
-        }
-        oh_setup_run "$tmp/home" "" oh_report_recorded
-    )"
-    if [[ "$out" == *"recorded: openhands"* ]]; then
-        pass
-    else
-        fail "the refused harness was not recorded: [$(tail -n 3 <<<"$out")]"
-    fi
-    rm -rf "$tmp"
 fi
 
 if it "a refused agent harness records OpenCode under the id being installed, once"; then

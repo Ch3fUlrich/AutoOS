@@ -113,44 +113,6 @@ class RegistrySourcedRepoCombosTests(unittest.TestCase):
         self.assertIn(f"cannot read routes from {path}", str(caught.exception))
 
 
-# A registry fixture with two combo routes: one served to opencode only,
-# one served to openhands too. Only the openhands one needs an
-# tier profile named <name> (PREFIX-STRIP, no omniroute- prefix) (Q1fix: the four pinned opencode-only
-# routes were wrongly reported as drift).
-OPENHANDS_FIXTURE = {
-    "routes": {
-        "route-opencode-only": {
-            "strategy": "priority",
-            "legs": ["groq/openai/gpt-oss-120b"],
-            "surfaces": {"omniroute": {"clients": ["opencode"],
-                                       "context_declared": "128k"}},
-        },
-        "route-openhands": {
-            "strategy": "priority",
-            "legs": ["groq/openai/gpt-oss-120b"],
-            "surfaces": {"omniroute": {"clients": ["opencode", "openhands"],
-                                       "context_declared": "128k"}},
-        },
-    }
-}
-
-
-class OpenHandsTierProfileTests(unittest.TestCase):
-    """Only routes OpenHands actually serves need a tier profile: routes
-    whose surfaces.omniroute.clients contains "openhands"."""
-
-    def test_openhands_route_names_come_from_the_registry(self):
-        audit = _load_module()
-        self.assertEqual(audit.openhands_route_names(OPENHANDS_FIXTURE),
-                         {"route-openhands"})
-
-    def test_only_the_openhands_route_without_a_profile_is_drift(self):
-        audit = _load_module()
-        drift = audit.tier_profile_drift(
-            ["route-opencode-only", "route-openhands"], set(), OPENHANDS_FIXTURE)
-        self.assertEqual(drift, ["tier-profiles.json lacks 'route-openhands'"])
-
-
 class ClientExposureTests(unittest.TestCase):
     def audit_missing_clients(self, omni, routes=None):
         audit = _load_module()
@@ -211,26 +173,6 @@ class ClientExposureTests(unittest.TestCase):
         for omni in ({}, {"clients": None}):
             with self.subTest(omni=omni):
                 self.assert_client_drift(omni, True)
-
-    def test_route_names_for_each_client(self):
-        audit = _load_module()
-        surfaces = {
-            "both": {"omniroute": {"clients": ["opencode", "openhands"]}},
-            "oc": {"omniroute": {"clients": ["opencode"]}},
-            "oh": {"omniroute": {"clients": ["openhands"]}},
-            "empty": {"omniroute": {"clients": []}},
-            "missing": {"omniroute": {}},
-            "null": {"omniroute": {"clients": None}},
-            "invalid": {"omniroute": {"clients": "not-a-list"}},
-            "no-omni": {}, "bad-omni": {"omniroute": []},
-        }
-        doc = {"routes": {rid: {"surfaces": s} for rid, s in surfaces.items()}}
-        doc["routes"]["no-surfaces"] = {}
-        fallback = {"missing", "null", "invalid", "no-omni", "bad-omni", "no-surfaces"}
-        self.assertEqual(audit.route_names_for_client(doc, "opencode"),
-                         fallback | {"both", "oc"})
-        self.assertEqual(audit.route_names_for_client(doc, "openhands"), {"both", "oh"})
-
 
 if __name__ == "__main__":
     unittest.main()

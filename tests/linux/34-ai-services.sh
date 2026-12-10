@@ -3338,288 +3338,6 @@ if it "svc: healthcheck --fix resumes opencode serve and litellm too"; then
     if (( ok )); then pass; else fail "healthcheck --fix leaves a service down"; fi
 fi
 
-# The profiles in ~/.openhands are read by whichever OpenHands runs with that
-# directory: the docker app (host.docker.internal via --add-host) or a native
-# host process such as agent-canvas, which cannot resolve that name on a
-# native Linux host. Like resolve_ollama_base_url: keep it where it resolves.
-if it "svc: profile sync picks the gateway host per consumer"; then
-    d="$(mktemp -d)"
-    # sync_base <resolves 0|1> [--consumer X]: the l2-worker base_url.
-    sync_base() {
-        local resolves="$1"; shift
-        rm -rf "$d/oh"
-        env AUTOOS_OMNIROUTE_KEY=sk-fake-profile-key AUTOOS_FAKE_HDI_RESOLVES="$resolves" \
-            python3 "$ROOT/tools/sync-openhands-profiles.py" --openhands-dir "$d/oh" \
-            --keys-file "$d/none.yml" --litellm-env "$d/none.env" "$@" >/dev/null 2>&1
-        python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["base_url"])' \
-            "$d/oh/profiles/l2-worker.json" 2>/dev/null
-    }
-    got="$(sync_base 0)|$(sync_base 0 --consumer native)|$(sync_base 1 --consumer native)"
-    rm -rf "$d"
-    assert_eq "$got" \
-        "http://host.docker.internal:20128/v1|http://127.0.0.1:20128/v1|http://host.docker.internal:20128/v1"
-fi
-
-# SDK-1.36 OpenHands keeps LLM profiles in its own settings store and never
-# reads profiles/*.json (measured 2026-09-24: /api/v1/settings/profiles was
-# empty with 16 files synced). The push saves them through the app's API.
-if it "svc: profile sync pushes the tiers into a running app, idempotently and capped"; then
-    d="$(mktemp -d)"
-    python3 "$ROOT/tests/helpers/fake_openhands_app.py" "$d/port" "$d/req.log" >/dev/null 2>&1 &
-    fake_pid=$!
-    for _ in $(seq 1 50); do [[ -s "$d/port" ]] && break; sleep 0.1; done
-    url="http://127.0.0.1:$(cat "$d/port")"
-    push() { env AUTOOS_OMNIROUTE_KEY=sk-fake-profile-key python3 "$ROOT/tools/sync-openhands-profiles.py" \
-        --openhands-dir "$d/oh" --keys-file "$d/none.yml" --litellm-env "$d/none.env" --push-url "$url" 2>&1; }
-    first="$(push)"
-    : >"$d/req.log"
-    second="$(push)"
-    kill "$fake_pid" 2>/dev/null
-    ok=1
-    [[ "$first" == *"app settings seeded with l1-orchestrator"* ]] || { ok=0; echo "not seeded: $first" >&2; }
-    # Spec order = configuration/openhands/tier-profiles.json: the three
-    # hierarchy tiers (t1 -> t2 -> t3) fill the fake's cap of 3; the red-by-
-    # design the last tier (litellm-l2-worker-free-only) is last and never
-    # takes a slot.
-    for _t in l1-orchestrator l2-worker l3-driver; do
-        [[ "$first" == *"app profile $_t saved"* ]] || { ok=0; echo "spec order ($_t): $first" >&2; }
-    done
-    [[ "$first" == *"app profile l2-orchestrator saved"* ]] && { ok=0; echo "cap 3 should stop before l2-orchestrator" >&2; }
-    [[ "$first" == *"app profile litellm-l2-worker-free-only saved"* ]] && { ok=0; echo "free-only took a slot" >&2; }
-    [[ "$first" == *"profile cap is reached"* ]] || { ok=0; echo "cap not reported" >&2; }
-    [[ "$first" == *"FAILED"* ]] && { ok=0; echo "a push failed (StrictLLM?): $first" >&2; }
-    grep -q '^POST' "$d/req.log" && grep -q '^POST /api/v1/settings/profiles/l1-orchestrator$' "$d/req.log" \
-        && { ok=0; echo "second run re-posted an unchanged profile" >&2; }
-    [[ "$second" == *"l1-orchestrator skipped (up to date)"* ]] || { ok=0; echo "second: $second" >&2; }
-    [[ "$first$second" == *"sk-fake-profile-key"* ]] && { ok=0; echo "key printed" >&2; }
-    rm -rf "$d"
-    if (( ok )); then pass; else fail "profile push is wrong"; fi
-fi
-
-# The app keeps at most 10 profiles and never forgets one, so a renamed or
-# dropped tier kept its slot forever. The push deletes the profiles AutoOS
-# owns that the spec no longer lists, before it pushes. Ownership is a RECORD,
-# never a name prefix (review 2026-09-25: a user's `omniroute-personal` must
-# survive): the names this sync pushed (.autoos-pushed.json next to the
-# profiles) plus the spec's retired_ids (the ids from before that record).
-# The active profile is never deleted, and nothing is when the app does not
-# say which one is active.
-# _fake_app <dir> [<seed.json>]: starts the fake and sets fake_pid + url.
-# Never call it inside $(...): the pid would be set in that subshell only,
-# the caller's kill would miss, and the fake would outlive the test.
-_fake_app() {
-    python3 "$ROOT/tests/helpers/fake_openhands_app.py" "$1/port" "$1/req.log" ${2:+"$2"} >/dev/null 2>&1 &
-    fake_pid=$!
-    for _ in $(seq 1 50); do [[ -s "$1/port" ]] && break; sleep 0.1; done
-    url="http://127.0.0.1:$(cat "$1/port")"
-}
-_fake_profiles() {  # _fake_profiles <url>: the app's profile names, one per line
-    python3 -c 'import json,sys,urllib.request; print("\n".join(p["name"] for p in json.load(urllib.request.urlopen(sys.argv[1] + "/api/v1/settings/profiles"))["profiles"]))' "$1"
-}
-_push_to() {  # _push_to <dir> <url>
-    env AUTOOS_OMNIROUTE_KEY=sk-fake-profile-key python3 "$ROOT/tools/sync-openhands-profiles.py" \
-        --openhands-dir "$1/oh" --keys-file "$1/none.yml" --litellm-env "$1/none.env" --push-url "$2" 2>&1
-}
-_seed_pushed() {  # _seed_pushed <dir> <name>...: records <name>s as pushed by an earlier sync
-    local dir="$1"; shift
-    mkdir -p "$dir/oh/profiles"
-    python3 -c 'import json,sys; json.dump({n: "seeded" for n in sys.argv[2:]}, open(sys.argv[1], "w"))' \
-        "$dir/oh/profiles/.autoos-pushed.json" "$@"
-}
-
-if it "svc: profile push deletes retired AutoOS profiles, never a foreign one"; then
-    d="$(mktemp -d)"
-    cat >"$d/seed.json" <<'JSON'
-{"cap": 10, "settings": {"agent_settings_diff": {}},
- "profiles": {"omniroute-tier1": {"model": "openai/tier1"},
-              "litellm-tier2": {"model": "openai/tier2"},
-              "openrouter-gone": {"model": "openrouter/x"},
-              "omniroute-personal": {"model": "openai/mine", "api_key": "k"},
-              "my-own-profile": {"model": "openai/mine", "api_key": "k"},
-              "omniroute": {"model": "openai/prefix-without-dash"}}}
-JSON
-    _seed_pushed "$d" openrouter-gone
-    _fake_app "$d" "$d/seed.json"
-    first="$(_push_to "$d" "$url")"
-    after="$(_fake_profiles "$url")"
-    first_log="$(cat "$d/req.log")"
-    : >"$d/req.log"
-    second="$(_push_to "$d" "$url")"
-    second_deletes="$(grep -c '^DELETE' "$d/req.log" || true)"
-    kill "$fake_pid" 2>/dev/null
-    ok=1
-    # legacy retired_ids (tier1, litellm-tier2) and a recorded push (gone) go
-    for _r in omniroute-tier1 litellm-tier2 openrouter-gone; do
-        [[ "$first" == *"app profile $_r deleted (retired"* ]] || { ok=0; echo "not deleted: $_r: $first" >&2; }
-        grep -qx "$_r" <<<"$after" && { ok=0; echo "still in the app: $_r" >&2; }
-    done
-    # an AutoOS-looking prefix is not ownership
-    for _k in omniroute-personal my-own-profile omniroute; do
-        grep -qx "$_k" <<<"$after" || { ok=0; echo "a foreign profile was deleted: $_k" >&2; }
-        grep -q "^DELETE .*/$_k\$" <<<"$first_log" && { ok=0; echo "DELETE sent for $_k" >&2; }
-    done
-    grep -qx l1-orchestrator <<<"$after" || { ok=0; echo "t1 not pushed: $after" >&2; }
-    [[ "$second_deletes" == 0 ]] || { ok=0; echo "second run deleted again ($second_deletes)" >&2; }
-    [[ "$second" == *"deleted"* ]] && { ok=0; echo "second run reports a delete: $second" >&2; }
-    [[ "$first$second" == *"sk-fake-profile-key"* ]] && { ok=0; echo "key printed" >&2; }
-    rm -rf "$d"
-    if (( ok )); then pass; else fail "retired profiles are not cleaned up safely"; fi
-fi
-
-if it "svc: profile push deletes retired profiles before it saves any"; then
-    d="$(mktemp -d)"
-    printf '%s' '{"cap": 3, "settings": {"agent_settings_diff": {}}, "profiles": {"omniroute-tier1": {"model": "openai/tier1"}, "omniroute-tier2": {"model": "openai/tier2"}, "omniroute-tier3": {"model": "openai/tier3"}}}' >"$d/seed.json"
-    _fake_app "$d" "$d/seed.json"
-    out="$(_push_to "$d" "$url")"
-    kill "$fake_pid" 2>/dev/null
-    last_delete="$(grep -n '^DELETE' "$d/req.log" | tail -1 | cut -d: -f1)"
-    first_save="$(grep -n '^POST /api/v1/settings/profiles/' "$d/req.log" | head -1 | cut -d: -f1)"
-    rm -rf "$d"
-    ok=1
-    [[ -n "$last_delete" && -n "$first_save" && "$last_delete" -lt "$first_save" ]] || { ok=0; echo "delete line $last_delete, first save line $first_save" >&2; }
-    [[ "$out" == *"app profile l3-driver saved"* ]] || { ok=0; echo "freed slots unused: $out" >&2; }
-    if (( ok )); then pass; else fail "retired profiles still hold slots during the push"; fi
-fi
-
-if it "svc: profile push never deletes the active profile, even a retired one"; then
-    d="$(mktemp -d)"
-    printf '%s' '{"cap": 10, "settings": {"agent_settings_diff": {}}, "active": "omniroute-tier1", "profiles": {"omniroute-tier1": {"model": "openai/tier1"}}}' >"$d/seed.json"
-    _fake_app "$d" "$d/seed.json"
-    out="$(_push_to "$d" "$url")"
-    after="$(_fake_profiles "$url")"
-    kill "$fake_pid" 2>/dev/null
-    deletes="$(grep -c '^DELETE' "$d/req.log" || true)"
-    rm -rf "$d"
-    ok=1
-    [[ "$deletes" == 0 ]] || { ok=0; echo "DELETE sent ($deletes)" >&2; }
-    grep -qx omniroute-tier1 <<<"$after" || { ok=0; echo "active profile gone" >&2; }
-    [[ "$out" == *"omniroute-tier1 is retired but active"* ]] || { ok=0; echo "not announced: $out" >&2; }
-    if (( ok )); then pass; else fail "the active profile was not protected"; fi
-fi
-
-if it "svc: profile push deletes nothing when the app does not name its active profile"; then
-    d="$(mktemp -d)"
-    printf '%s' '{"cap": 10, "omit_active_key": true, "settings": {"agent_settings_diff": {}}, "profiles": {"omniroute-tier1": {"model": "openai/tier1"}}}' >"$d/seed.json"
-    _fake_app "$d" "$d/seed.json"
-    out="$(_push_to "$d" "$url")"
-    kill "$fake_pid" 2>/dev/null
-    deletes="$(grep -c '^DELETE' "$d/req.log" || true)"
-    saves="$(grep -c '^POST /api/v1/settings/profiles/' "$d/req.log" || true)"
-    rm -rf "$d"
-    ok=1
-    [[ "$deletes" == 0 ]] || { ok=0; echo "DELETE sent ($deletes)" >&2; }
-    [[ "$out" == *"does not say which profile is active - deleting nothing"* ]] || { ok=0; echo "not warned: $out" >&2; }
-    (( saves > 0 )) || { ok=0; echo "the push itself stopped" >&2; }
-    if (( ok )); then pass; else fail "a delete ran without knowing the active profile"; fi
-fi
-
-if it "svc: profile push re-checks the active profile right before each delete"; then
-    # The fake makes omniroute-tier1 active on its 2nd profile listing - a
-    # UI switch between the push's first look and its delete.
-    d="$(mktemp -d)"
-    printf '%s' '{"cap": 10, "activate_on_list": {"call": 2, "name": "omniroute-tier1"}, "settings": {"agent_settings_diff": {}}, "profiles": {"omniroute-tier1": {"model": "openai/tier1"}}}' >"$d/seed.json"
-    _fake_app "$d" "$d/seed.json"
-    out="$(_push_to "$d" "$url")"
-    after="$(_fake_profiles "$url")"
-    kill "$fake_pid" 2>/dev/null
-    deletes="$(grep -c '^DELETE' "$d/req.log" || true)"
-    rm -rf "$d"
-    ok=1
-    [[ "$deletes" == 0 ]] || { ok=0; echo "DELETE sent ($deletes)" >&2; }
-    grep -qx omniroute-tier1 <<<"$after" || { ok=0; echo "the newly active profile was deleted" >&2; }
-    [[ "$out" == *"omniroute-tier1 became the active profile - left in place"* ]] || { ok=0; echo "not announced: $out" >&2; }
-    if (( ok )); then pass; else fail "a profile made active mid-run was deleted"; fi
-fi
-
-# Spec order decides which tiers make the cap - also in an app that already
-# holds lower-ranked AutoOS profiles from an older order (measured 2026-09-25:
-# the live app held 10 in-spec profiles, 0 retired, so deleting retired ids
-# alone freed nothing and l3-driver/t4-rag still never fit).
-# These seeds are the spec's two lowest ranks, which are the litellm
-# free-only twins regardless of which gateway route is servable: a tier that
-# fails closed simply stops being ranked, so this test needed no re-pin for
-# MUSEAPI 2026-09-27 (the omniroute spark tier re-entered the spec above them).
-if it "svc: profile push makes room for a higher-ranked tier by removing the lowest-ranked AutoOS one"; then
-    d="$(mktemp -d)"
-    printf '%s' '{"cap": 3, "settings": {"agent_settings_diff": {}}, "profiles": {"litellm-l2-worker-free-only": {"model": "openai/l2-worker-free-only"}, "litellm-l3-driver-free-only": {"model": "openai/l3-driver-free-only"}, "my-own-profile": {"model": "openai/mine"}}}' >"$d/seed.json"
-    _seed_pushed "$d" litellm-l2-worker-free-only litellm-l3-driver-free-only
-    _fake_app "$d" "$d/seed.json"
-    first="$(_push_to "$d" "$url")"
-    after="$(_fake_profiles "$url" | sort | tr '\n' ' ')"
-    : >"$d/req.log"
-    second="$(_push_to "$d" "$url")"
-    second_deletes="$(grep -c '^DELETE' "$d/req.log" || true)"
-    kill "$fake_pid" 2>/dev/null
-    rm -rf "$d"
-    ok=1
-    # One slot is the user's; the two AutoOS slots go to the spec's top two.
-    [[ "$after" == "l1-orchestrator l2-worker my-own-profile " ]] || { ok=0; echo "app holds: $after" >&2; }
-    [[ "$first" == *"litellm-l3-driver-free-only removed to make room for l1-orchestrator"* ]] || { ok=0; echo "first eviction not announced: $first" >&2; }
-    [[ "$first" == *"litellm-l2-worker-free-only removed to make room for l2-worker"* ]] || { ok=0; echo "second eviction not announced: $first" >&2; }
-    [[ "$first" == *"profile cap is reached"* ]] || { ok=0; echo "cap not reported" >&2; }
-    [[ "$second_deletes" == 0 ]] || { ok=0; echo "second run evicted again ($second_deletes)" >&2; }
-    if (( ok )); then pass; else fail "the cap is not filled in spec order"; fi
-fi
-
-# Rank comes from the FULL spec order: an AutoOS tier the app holds but this
-# run could not build (no key for its gateway) still ranks, so it can make
-# room for a higher tier. A prefix-named profile nobody recorded never does.
-if it "svc: profile push evicts an unbuilt AutoOS tier below the refused one, never a foreign profile"; then
-    d="$(mktemp -d)"
-    printf '%s' '{"cap": 3, "settings": {"agent_settings_diff": {}}, "profiles": {"omniroute-personal": {"model": "openai/mine"}, "litellm-l2-worker": {"model": "openai/l2-worker"}, "litellm-l2-worker-free-only": {"model": "openai/l2-worker-free-only"}}}' >"$d/seed.json"
-    _seed_pushed "$d" litellm-l2-worker litellm-l2-worker-free-only
-    _fake_app "$d" "$d/seed.json"
-    out="$(_push_to "$d" "$url")"
-    after="$(_fake_profiles "$url" | sort | tr '\n' ' ')"
-    kill "$fake_pid" 2>/dev/null
-    personal_deletes="$(grep -c '^DELETE .*/omniroute-personal$' "$d/req.log" || true)"
-    rm -rf "$d"
-    ok=1
-    [[ "$after" == "l1-orchestrator l2-worker omniroute-personal " ]] || { ok=0; echo "app holds: $after" >&2; }
-    [[ "$out" == *"litellm-l2-worker removed to make room for l2-worker"* ]] || { ok=0; echo "unbuilt tier not ranked: $out" >&2; }
-    [[ "$personal_deletes" == 0 ]] || { ok=0; echo "omniroute-personal DELETEd" >&2; }
-    if (( ok )); then pass; else fail "eviction ranks or ownership are wrong"; fi
-fi
-
-# The app never returns a profile's key (only api_key_set), so "every other
-# field matches" cannot see a rotated key - it was skipped forever (review
-# finding 2026-09-25). The sync records a short hash of the last pushed key.
-if it "svc: profile push re-sends a profile whose key was rotated"; then
-    d="$(mktemp -d)"
-    python3 "$ROOT/tests/helpers/fake_openhands_app.py" "$d/port" "$d/req.log" >/dev/null 2>&1 &
-    fake_pid=$!
-    for _ in $(seq 1 50); do [[ -s "$d/port" ]] && break; sleep 0.1; done
-    url="http://127.0.0.1:$(cat "$d/port")"
-    push() { env AUTOOS_OMNIROUTE_KEY="$1" python3 "$ROOT/tools/sync-openhands-profiles.py" \
-        --openhands-dir "$d/oh" --keys-file "$d/none.yml" --litellm-env "$d/none.env" --push-url "$url" 2>&1; }
-    push sk-fake-key-one >/dev/null
-    : >"$d/req.log"
-    same="$(push sk-fake-key-one)"
-    same_posts="$(grep -c '^POST /api/v1/settings/profiles/l1-orchestrator$' "$d/req.log" || true)"
-    : >"$d/req.log"
-    rotated="$(push sk-fake-key-two)"
-    rotated_posts="$(grep -c '^POST /api/v1/settings/profiles/l1-orchestrator$' "$d/req.log" || true)"
-    kill "$fake_pid" 2>/dev/null
-    state_mode="$(stat -c %a "$d/oh/profiles/.autoos-pushed.json" 2>/dev/null)"
-    leaked="$(grep -c 'sk-fake-key' "$d/oh/profiles/.autoos-pushed.json" 2>/dev/null || true)"
-    rm -rf "$d"
-    ok=1
-    [[ "$same_posts" == 0 ]] || { ok=0; echo "unchanged key re-posted ($same_posts)" >&2; }
-    [[ "$rotated_posts" == 1 ]] || { ok=0; echo "rotated key not pushed ($rotated_posts): $rotated" >&2; }
-    [[ "$state_mode" == 600 ]] || { ok=0; echo "state file mode $state_mode" >&2; }
-    [[ "$leaked" == 0 ]] || { ok=0; echo "raw key in the state file" >&2; }
-    if (( ok )); then pass; else fail "a rotated key never reaches the app"; fi
-fi
-
-if it "svc: profile push skips cleanly when no app answers"; then
-    d="$(mktemp -d)"
-    out="$(env AUTOOS_OMNIROUTE_KEY=sk-fake-profile-key python3 "$ROOT/tools/sync-openhands-profiles.py" \
-        --openhands-dir "$d/oh" --keys-file "$d/none.yml" --litellm-env "$d/none.env" \
-        --push-url http://127.0.0.1:1 2>&1)"; rc=$?
-    rm -rf "$d"
-    if [[ $rc -eq 0 && "$out" == *"push skipped"* ]]; then pass; else fail "rc=$rc $out"; fi
-fi
-
 # The browser UI shows the AI services live and offers the setup actions that
 # already exist. Payload and action mapping are tested through an injected
 # probe and runner: nothing is probed on this machine, nothing is started.
@@ -3631,23 +3349,22 @@ spec = importlib.util.spec_from_file_location("autoos_serve", "lib/linux/serve.p
 mod = importlib.util.module_from_spec(spec)
 sys.argv = ["serve.py", str(root), "0", "127.0.0.1", "0"]
 spec.loader.exec_module(mod)
-codes = {20128: 200, 4000: 0, 4096: 401, 3000: 200}
+codes = {20128: 200, 4000: 0, 4096: 401}
 status = mod.service_status(probe=lambda port, path: codes[port])
 by = {s["id"]: s for s in status}
 problems = []
-for sid in ("omniroute", "litellm", "opencode", "openhands"):
+for sid in ("omniroute", "litellm", "opencode"):
     s = by.get(sid)
     if not s:
         problems.append("missing:" + sid); continue
     for k in ("name", "port", "bind", "auth", "health", "up", "actions"):
         if k not in s: problems.append(sid + ":no-" + k)
 up = {k: v["up"] for k, v in by.items()}
-if up != {"omniroute": True, "litellm": False, "opencode": True, "openhands": True}:
+if up != {"omniroute": True, "litellm": False, "opencode": True}:
     problems.append("up=%s" % up)
 if by["litellm"]["bind"] != "127.0.0.1": problems.append("litellm-bind")
 if by["opencode"]["bind"] != "127.0.0.1": problems.append("opencode-bind")
 if "apply-dry-run" not in by["omniroute"]["actions"]: problems.append("no-apply-dry-run")
-if "start-openhands" not in by["openhands"]["actions"]: problems.append("no-start-openhands")
 if "start-opencode-serve" not in by["opencode"]["actions"]: problems.append("no-start-serve")
 # every advertised action is in the allowlist, with a repo script behind it
 for s in status:
@@ -3667,7 +3384,7 @@ if code != 400: problems.append("unknown-action=%s" % code)
 code, _ = mod.service_action_response({"action": "apply-dry-run"})
 if code != 202 or ran != ["apply-dry-run"]: problems.append("dry-run-not-started:%s" % code)
 mod.FORCE_DRY = True
-code, _ = mod.service_action_response({"action": "start-openhands"})
+code, _ = mod.service_action_response({"action": "apply"})
 if code != 409 or ran != ["apply-dry-run"]: problems.append("live-action-under-dry-serve:%s" % code)
 print(" ".join(problems) or "ok")
 PY
@@ -3693,7 +3410,7 @@ if it "svc: the Windows server answers the same service routes"; then
     ok=1
     grep -q "'/api/services'" lib/windows/AutoOS.Serve.psm1 || { ok=0; echo "no GET route" >&2; }
     grep -q "'/api/services/action'" lib/windows/AutoOS.Serve.psm1 || { ok=0; echo "no POST route" >&2; }
-    for a in apply-dry-run apply start-openhands start-opencode-serve resume-stack; do
+    for a in apply-dry-run apply start-opencode-serve resume-stack; do
         grep -q "'$a'" lib/windows/AutoOS.Serve.psm1 || { ok=0; echo "missing action $a" >&2; }
     done
     if (( ok )); then pass; else fail "Windows server lacks the service routes"; fi
@@ -3741,7 +3458,7 @@ _aistack() {
     while (( $# )) && [[ "$1" == [A-Z]*=* ]]; do extra+=("$1"); shift; done
     # Expand the inner shell's PID, not this harness's.
     # shellcheck disable=SC2016
-    env -u AUTOOS_OMNIROUTE_KEY -u OMNIGRAPH_TOKEN -u AUTOOS_OPENHANDS_SANDBOX_URL -u AUTOOS_OPENHANDS_WEB_HOST \
+    env -u AUTOOS_OMNIROUTE_KEY -u OMNIGRAPH_TOKEN \
         -u AUTOOS_AI_STACK_MIGRATING -u OMNIROUTE_API_KEY -u AUTOOS_STACK_BIND -u AUTOOS_STACK_ALLOW_LAN \
         -u AUTOOS_OPENCODE_PUBLISH_IP \
         -u AUTOOS_CURL -u AUTOOS_VERIFY_PUBLIC_URLS -u AUTOOS_VERIFY_COMBOS -u COMPOSE_PROFILES -u AUTOOS_STACK_DATA -u AUTOOS_OMNIROUTE_PUBLIC_URL \
@@ -3751,7 +3468,7 @@ _aistack() {
         HOME="$d/home" PATH="$d/bin:$PATH" AUTOOS_DOCKER="$d/bin/docker" AUTOOS_SYSTEMCTL="$d/bin/fake-systemctl" \
         AUTOOS_AI_STACK_CONFIG="$d/cfg" AUTOOS_AI_STACK_DATA="$d/data" AUTOOS_CODE_DIR="$d/code" \
         AUTOOS_KEYS_FILE="$d/repo/api-keys.yml" AUTOOS_LITELLM_DIR="$d/repo" AUTOOS_OMNIROUTE_HOME="$d/home/.omniroute" \
-        AUTOOS_OPENHANDS_DIR="$d/home/.openhands" XDG_CONFIG_HOME="$d/home/.config" \
+        XDG_CONFIG_HOME="$d/home/.config" \
         AUTOOS_REGISTER_AUTOSTART="$d/bin/fake-register" AUTOOS_START_STACK="$d/bin/fake-start-stack" \
         AUTOOS_START_LITELLM="$d/bin/start-litellm" \
         "${extra[@]}" bash -c '
@@ -3776,7 +3493,7 @@ _aistack_migrated() {
     mkdir -p "$d/cfg" "$d/data/omniroute"
     printf "AUTOOS_STACK_BIND='0.0.0.0'\n" >"$d/cfg/stack.env"
     printf 'owner=docker by=migrate\n' >"$d/cfg/stack.active"
-    for c in autoos-omniroute autoos-opencode openhands-app; do : >"$d/run-$c"; : >"$d/compose-$c"; done
+    for c in autoos-omniroute autoos-opencode; do : >"$d/run-$c"; : >"$d/compose-$c"; done
     : >"$d/unit-coding-agents-fw"; : >"$d/active-coding-agents-fw"
     printf 'container-db\n' >"$d/data/omniroute/storage.sqlite"
 }
@@ -3942,7 +3659,7 @@ if it "aistack: compose.zcode.yml names only omniroute, mounts ro by default, an
     else
         ok=0; echo "missing $f" >&2
     fi
-    # opencode/openhands must never see the directory: it carries the login.
+    # opencode must never see the directory: it carries the login.
     stray="$(grep -rl '\.zcode' "$AISTACK" 2>/dev/null | grep -vE '/(ai-stack\.sh|compose\.zcode\.yml)$')"
     [[ -z "$stray" ]] || { ok=0; echo "another ai-stack file mentions .zcode: $stray" >&2; }
     if (( ok )); then pass; else fail "the ZCode mount leaks past the gateway"; fi

@@ -4,8 +4,8 @@ given, and must never bake a lane-sandbox path into a user-level config.
 
 A lane sandbox (`<...>/AutoOS-lanes/<lane>/logs/sandboxes/<run>`) is a throwaway
 clone a spawned worker edits. `lib/agent_harness.py` renders the agent configs a
-user's shell later reads (`.config/opencode/opencode.json`, `.openhands/…`, and
-by the same rule `.claude.json`, `.codex/`, `.gemini/`); rendering one of those
+user's shell later reads (`.config/opencode/opencode.json` and,
+by the same rule, `.claude.json`, `.codex/`, `.gemini/`); rendering one of those
 from a lane bakes a path that is deleted with the sandbox into the user's home.
 
 Nothing here runs the real installer and nothing writes to the real home: HOME
@@ -35,7 +35,7 @@ MODULE = ROOT / "lib" / "agent_harness.py"
 # The shapes that mark a path as a checkout that is going away.
 LANE_MARKERS = ("AutoOS-lanes", os.path.join("logs", "sandboxes"))
 # User-level configs the agents read out of the home directory.
-USER_CONFIG_NAMES = (".claude.json", ".codex", ".gemini", ".openhands",
+USER_CONFIG_NAMES = (".claude.json", ".codex", ".gemini",
                      os.path.join(".config", "opencode"))
 
 
@@ -73,22 +73,8 @@ def lane_checkout():
 
 
 def neutral_checkout():
-    """A checkout path with no lane shape: /home/user/AutoOS is the real one.
-
-    Carries the files the render step reads out of the checkout, so the render
-    runs for real against a root the fence can accept.
-    """
+    """A checkout path with no lane shape: /home/user/AutoOS is the real one."""
     tmp = tempfile.mkdtemp(prefix="autoos-fence-repo-")
-    harness = load_module().load_harness(str(MODULE.parent.parent / "catalog" /
-                                            "agent-harness.json"))
-    for role in (harness.get("roles") or {}).values():
-        profile = (role.get("openhands") or {}).get("profile")
-        if not profile:
-            continue
-        path = os.path.join(tmp, "openhands", "agent-profiles", profile + ".json")
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump({"profile": profile}, fh)
     return tmp
 
 
@@ -116,12 +102,6 @@ class _RenderCase(unittest.TestCase):
                 "--config", config_path or self.opencode_path(),
                 "--repo-root", repo_root,
                 "--skills-source", skills_source or os.path.join(repo_root, ".agents", "skills")]
-        return self._run(argv)
-
-    def render_openhands(self, repo_root, directory=None):
-        argv = ["openhands",
-                "--openhands-dir", directory or os.path.join(self.home, ".openhands"),
-                "--repo-root", repo_root]
         return self._run(argv)
 
     def _run(self, argv):
@@ -195,15 +175,6 @@ class RenderContainmentTests(_RenderCase):
             self.assertFalse(os.path.exists(os.path.join(self.home, name)),
                              "the render created %s" % name)
 
-    def test_openhands_render_writes_only_under_the_temp_home(self):
-        repo = neutral_checkout()
-        self.addCleanup(shutil.rmtree, repo, True)
-        rc, output = self.render_openhands(repo)
-        self.assertEqual(0, rc, output)
-        outside = [p for p in self.written_paths()
-                   if not p.startswith(self.home + os.sep)]
-        self.assertEqual([], outside, "the render wrote outside the temp home")
-
     def test_a_clean_render_bakes_no_lane_path(self):
         repo = neutral_checkout()
         self.addCleanup(shutil.rmtree, repo, True)
@@ -223,12 +194,6 @@ class LaneConfigFenceTests(_RenderCase):
         self.assertFalse(os.path.exists(self.opencode_path()),
                          "a lane render wrote into the home directory")
         self.assertEqual([], self.written_paths(), output)
-
-    def test_openhands_from_a_lane_is_refused(self):
-        rc, output = self.render_openhands(lane_checkout())
-        self.assertEqual(1, rc, output)
-        self.assertIn("refused", output)
-        self.assertFalse(os.path.exists(os.path.join(self.home, ".openhands")))
 
     def test_a_lane_may_still_render_a_staged_target(self):
         # The fence is about the home directory, not about lanes in general:
@@ -368,7 +333,7 @@ class LaneShapeTests(unittest.TestCase):
             self.assertTrue(self.module.is_user_level_target(
                 "/home/dev/.config/opencode/opencode.json"))
             self.assertTrue(self.module.is_user_level_target("/home/dev/.claude.json"))
-            self.assertTrue(self.module.is_user_level_target("/home/dev/.openhands"))
+            self.assertTrue(self.module.is_user_level_target("/home/dev/.codex"))
             self.assertFalse(self.module.is_user_level_target("/tmp/stage/opencode.json"))
             self.assertFalse(self.module.is_user_level_target("/opt/autoos/stage/x.json"))
 

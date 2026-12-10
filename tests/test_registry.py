@@ -2810,12 +2810,12 @@ class DeepSeekNativeIdAndProDenialTests(unittest.TestCase):
         the registry's own render functions (R-worker-01: never a hand-written
         expectation of a render); the committed files are read so drift in a
         file a render does not own (the hand-curated LiteLLM groups, the
-        vendored OpenHands profiles, the agent harness) is caught too.
+        agent harness) is caught too.
 
         A render that raises fails the test: an out-of-sync hand-maintained
         ORDER constant in tools/registry.py is a defect in a shipped surface and
         the DeepSeek-id assertions on it must not run blind (OVH-REMOVE T1c --
-        the VERTEX=1 state check keeps IDE_MODEL_ORDER and OPENHANDS_TIER_ORDER
+        the VERTEX=1 state check keeps IDE_MODEL_ORDER
         in sync, so no state needs a blinded surface any more)."""
         reg = self.reg
         combo = registry.render_omniroute(reg)
@@ -2824,23 +2824,17 @@ class DeepSeekNativeIdAndProDenialTests(unittest.TestCase):
             "render litellm": "\n".join(
                 registry.render_litellm_blocks(reg, self._litellm_text()).values()),
             "render ide": json.dumps(registry.render_ide(reg), sort_keys=True),
-            "render openhands": json.dumps(registry.render_openhands(reg),
-                                           sort_keys=True),
             "render models-doc": registry.render_models_doc(reg),
             "configuration/omniroute/combos.json": self._read(
                 ROOT / "configuration" / "omniroute" / "combos.json"),
             "configuration/litellm/config.yaml": self._litellm_text(),
             "catalog/ide-models.json": self._read(ROOT / "catalog" / "ide-models.json"),
-            "configuration/openhands/tier-profiles.json": self._read(
-                ROOT / "configuration" / "openhands" / "tier-profiles.json"),
             "catalog/agent-harness.json": self._read(
                 ROOT / "catalog" / "agent-harness.json"),
             "routes.*.legs": json.dumps(
                 {rid: r.get("legs") for rid, r in reg["routes"].items()},
                 sort_keys=True),
         }
-        for path in sorted((ROOT / "openhands").glob("*/*.json")):
-            surfaces[str(path.relative_to(ROOT))] = path.read_text(encoding="utf-8")
         # The scan is worth something only if the surfaces were really read:
         # with no blinded render any more, an empty surface is a bug.
         blanked = sorted(k for k, v in surfaces.items() if not v)
@@ -2863,8 +2857,8 @@ class DeepSeekNativeIdAndProDenialTests(unittest.TestCase):
     # -- 1. the native id --------------------------------------------------
 
     def test_registry_projects_no_native_deepseek_id_but_flash(self):
-        # models.<id>.direct is what the installers and the vendored OpenHands
-        # profiles take their wire model from, so a stale native spelling here is
+        # models.<id>.direct is what the installers
+        # take their wire model from, so a stale native spelling here is
         # the root cause, not a render bug.
         offenders = {}
         for mid, entry in self.reg["models"].items():
@@ -2883,13 +2877,6 @@ class DeepSeekNativeIdAndProDenialTests(unittest.TestCase):
             for leg in list(route.get("legs") or []):
                 if leg.startswith("deepseek/"):
                     self.assertEqual(leg, self.NATIVE, rid)
-
-    def test_every_vendored_profile_that_calls_deepseek_directly_uses_flash(self):
-        for path in sorted((ROOT / "openhands" / "profiles").glob("*.json")):
-            profile = json.loads(path.read_text(encoding="utf-8"))
-            if "api.deepseek.com" in str(profile.get("base_url", "")):
-                self.assertEqual(profile.get("model"), self.NATIVE,
-                                 str(path.relative_to(ROOT)))
 
     def test_no_surface_sends_a_non_canonical_native_deepseek_id(self):
         for name, text in self._surfaces().items():

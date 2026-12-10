@@ -200,7 +200,6 @@ tools/runner_pool.py 682
 tools/runner_pool_proc.py 406
 tools/seat-model-evidence.py 779
 tools/sync-ide-models.py 580
-tools/sync-openhands-profiles.py 595
 tools/sync-router-tiers.py 716
 tools/sync_memory_graph.py 670
 web/index.html 2996

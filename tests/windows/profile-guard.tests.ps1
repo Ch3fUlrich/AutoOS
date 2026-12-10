@@ -9,7 +9,7 @@ function Invoke-BackgroundProfileFixture {
     $savedEnv = @{}; foreach ($name in @('HOME', 'USERPROFILE')) { $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name) }
     $docs = Join-Path $scratch 'Documents'; $p = Join-Path $docs 'PowerShell\Microsoft.PowerShell_profile.ps1'
     $component = [pscustomobject]@{ Id = 'powershell7'; CategoryId = 'terminal'; PostInstall = $null }
-    $seed = "using namespace System.Text`r`nparam([string]`$x)`r`nif (`$env:AI_AGENT -eq 'openhands') { return }`r`n# conda / oh-my-posh / PSFzf`r`n'profile-sentinel'`r`n"
+    $seed = "using namespace System.Text`r`nparam([string]`$x)`r`nif (`$env:AI_AGENT -eq 'sample-agent') { return }`r`n# conda / oh-my-posh / PSFzf`r`n'profile-sentinel'`r`n"
     $marker = 'AutoOS background-shell guard'
     $apply = { Invoke-AutoOSPostInstall -Component $component -Documents $docs }
     try {
@@ -37,7 +37,7 @@ Test-Case 'background profile guard post-install: all four existing profiles, pr
             Assert-Equal @($errs).Count 0
             Assert-True ($text.StartsWith("using namespace System.Text`r`nparam([string]`$x)`r`n")) 'preamble changed'
             Assert-True ($ast.EndBlock.Statements[0].Extent.Text -match '^if \(-not') 'guard is not the first executable statement'
-            Assert-True ($text.IndexOf($marker) -lt $text.IndexOf('AI_AGENT')) 'background guard must precede OpenHands'
+            Assert-True ($text.IndexOf($marker) -lt $text.IndexOf('AI_AGENT')) 'background guard must precede a later prepend'
             Assert-True ($text.EndsWith($seed.Substring($seed.IndexOf('if (')))) 'initializer/sentinel tail changed'
             $before = [Convert]::ToBase64String([IO.File]::ReadAllBytes($path))
             $log = Get-AutoOSConsoleCapture $apply
@@ -100,7 +100,7 @@ Test-Case 'background profile guard post-install: component selection tolerates 
             Assert-Equal ([IO.File]::ReadAllText($p).Contains($marker)) $case[2]
         }
         $component.CategoryId = 'terminal'; $component.PostInstall = 'Add-AutoOSGitToPath'
-        Invoke-WithModuleStub -Stubs @{ 'Add-AutoOSGitToPath' = { Add-AutoOSProfileLine -Prepend -ProfilePath $p -Line "if (`$env:AI_AGENT -eq 'openhands') { return }" -Marker 'AI_AGENT' } } -Body {
+        Invoke-WithModuleStub -Stubs @{ 'Add-AutoOSGitToPath' = { Add-AutoOSProfileLine -Prepend -ProfilePath $p -Line "if (`$env:AI_AGENT -eq 'sample-agent') { return }" -Marker 'AI_AGENT' } } -Body {
             [IO.File]::WriteAllText($p, "'profile-sentinel'`r`n"); & $apply 6>$null
             $text = [IO.File]::ReadAllText($p)
             Assert-True ($text.Contains($marker) -and $text.IndexOf($marker) -lt $text.IndexOf('AI_AGENT')) 'callback prepended above the guard'
@@ -233,15 +233,15 @@ Test-Case 'background profile guard default probe: case-colliding names retain a
         }
     }
 }
-Test-Case 'background profile guard: later OpenHands prepends stay below it and a preamble ending at EOF remains valid' {
+Test-Case 'background profile guard: later prepends stay below it and a preamble ending at EOF remains valid' {
     Invoke-BackgroundProfileFixture {
         [IO.File]::WriteAllText($p, 'param([string]$x)'); & $apply 6>$null
-        Add-AutoOSProfileLine -Prepend -ProfilePath $p -Line "if (`$env:AI_AGENT -eq 'openhands') { return }" -Marker 'AI_AGENT' 6>$null
+        Add-AutoOSProfileLine -Prepend -ProfilePath $p -Line "if (`$env:AI_AGENT -eq 'sample-agent') { return }" -Marker 'AI_AGENT' 6>$null
         $text = [IO.File]::ReadAllText($p); $errs = $null
         $ast = [Management.Automation.Language.Parser]::ParseFile($p, [ref]$null, [ref]$errs)
         Assert-Equal @($errs).Count 0
         Assert-True ($ast.EndBlock.Statements[0].Extent.Text.Contains($marker)) 'later prepend displaced the background guard'
-        Assert-True ($text.IndexOf($marker) -lt $text.IndexOf('AI_AGENT')) 'OpenHands must follow the background guard'
+        Assert-True ($text.IndexOf($marker) -lt $text.IndexOf('AI_AGENT')) 'a later prepend must follow the background guard'
     }
 }
 Test-Case 'background profile guard: named-block profiles warn and remain byte-identical instead of breaking their semantics' {
@@ -389,11 +389,3 @@ Test-Case 'background profile guard: ambiguous, nested, unclosed or non-comment 
     }
 }
 
-Test-Case 'Set-AutoOSOpenHandsConfig prepends the OpenHands guard to all four existing profiles' {
-    $body = (Get-Command Set-AutoOSOpenHandsConfig).Definition
-    Assert-True ($body -match 'Add-AutoOSProfileLine -Prepend') 'no -Prepend guard call'
-    Assert-True ($body -match "PowerShell\\Microsoft\.PowerShell_profile\.ps1") 'pwsh profile not guarded'
-    Assert-True ($body -match "'PowerShell\\profile\.ps1'") 'pwsh all-hosts profile.ps1 not guarded'
-    Assert-True ($body -match "WindowsPowerShell\\Microsoft\.PowerShell_profile\.ps1") 'Windows PowerShell profile not guarded'
-    Assert-True ($body -match "WindowsPowerShell\\profile\.ps1") 'Windows PowerShell all-hosts profile.ps1 not guarded'
-}

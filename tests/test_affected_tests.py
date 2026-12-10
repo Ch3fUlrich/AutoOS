@@ -661,7 +661,7 @@ class DeclarationSelectionTests(unittest.TestCase):
 
     def test_windows_surface_paths_select_the_declarations_audit(self):
         for path in (r"catalog\ide-models.json",
-                     r"configuration\openhands\tier-profiles.json"):
+                     r"configuration\litellm\config.yaml"):
             with self.subTest(path=path):
                 result = at.map_changed_files([path])
                 self.assertIn("declarations", result["terms"].split(","))

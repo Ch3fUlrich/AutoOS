@@ -60,32 +60,6 @@ PY
     assert_eq "$out" "match"
 fi
 
-if it "vendored agent profiles reference existing llm profiles"; then
-    if python3 - <<'PY'
-import json, glob, os, sys
-llm = {os.path.basename(p)[:-5] for p in glob.glob("openhands/profiles/*.json")}
-# Gateway tier ids are generated at install/start time from the tier spec,
-# not vendored here - but agent profiles may reference them.
-spec = json.load(open("configuration/openhands/tier-profiles.json", encoding="utf-8"))
-llm |= {t["id"] for t in spec["tiers"]}
-for path in sorted(glob.glob("openhands/agent-profiles/*.json")):
-    ref = json.load(open(path, encoding="utf-8")).get("llm_profile_ref")
-    if ref is not None:
-        assert ref in llm, f"{path}: llm_profile_ref {ref!r} has no vendored profile"
-PY
-    then pass; else fail "agent profile references missing llm profile (see above)"; fi
-fi
-
-if it "agent harness installers: the OpenHands writer calls the generator and skips role profiles"; then
-    body="$(declare -f setup_openhands_config)"
-    if [[ "$body" == *'agent_harness.py" openhands'* || "$body" == *'agent_harness.py openhands'* ]] \
-        && [[ "$body" == *'_role_profiles'* ]]; then
-        pass
-    else
-        fail "setup_openhands_config does not call agent_harness.py openhands and skip role profiles"
-    fi
-fi
-
 if it "opencode user config carries global gateway providers without secrets"; then
     # Tier routing must work in EVERY cwd, not just checkouts carrying the
     # repo opencode.jsonc: the user config carries omniroute/litellm
@@ -291,11 +265,9 @@ fi
 
 if it "agent harness installers: the OpenCode writer calls the generator"; then
     body="$(declare -f setup_opencode_config)"
-    hands="$(declare -f setup_openhands_config)"
     if { [[ "$body" == *'agent_harness.py" opencode'* ]] || [[ "$body" == *'agent_harness.py opencode'* ]]; } \
         && declare -F autoos_skills_source >/dev/null \
-        && [[ "$body" == *'autoos_skills_source'* ]] \
-        && [[ "$hands" == *'autoos_skills_source'* ]]; then
+        && [[ "$body" == *'autoos_skills_source'* ]]; then
         pass
     else
         fail "setup_opencode_config does not call agent_harness.py opencode and use autoos_skills_source"

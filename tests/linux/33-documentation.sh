@@ -21,10 +21,10 @@ if it "every docs page is linked from the index"; then
 fi
 
 
-# catalog/ide-models.json is read at install time by the OpenCode and
-# OpenHands writers. Missing or malformed, each must say so in ONE line that
+# catalog/ide-models.json is read at install time by the OpenCode
+# writer. Missing or malformed, it must say so in ONE line that
 # names the file - no traceback, no half-written config, no stray backup.
-if it "a missing or malformed catalog/ide-models.json stops the IDE writers with one clear line (ide-models)"; then
+if it "a missing or malformed catalog/ide-models.json stops the IDE writer with one clear line (ide-models)"; then
     d="$(mktemp -d)"
     printf '{ "models": [ ' >"$d/truncated.json"
     printf '{"models": [{"id": "l1-orchestrator"}]}' >"$d/no-fields.json"
@@ -45,18 +45,6 @@ if it "a missing or malformed catalog/ide-models.json stops the IDE writers with
         n="$(find "$home" -name '*.autoos-backup-*' | wc -l)"
         [[ "$n" == 0 ]] || { ok=0; echo "$catfile: $n stray backups" >&2; }
     done
-    # OpenHands: the default LLM just gets no windows; the rest still runs.
-    home="$d/home-openhands"; mkdir -p "$home"
-    printf 'omniroute: REPLACE_ME\n' >"$d/keys.yml"
-    out="$( ( SYS_HOME="$home" AUTOOS_DRY_RUN=0 AUTOOS_KEYS_FILE="$d/keys.yml" AUTOOS_OMNIROUTE_KEY=sk-fake-gw \
-              AUTOOS_IDE_MODELS_FILE="$d/truncated.json"
-              unset OPENROUTER_API_KEY LITELLM_MASTER_KEY AUTOOS_LITELLM_API_KEY META_API_KEY
-              curl() { return 6; }
-              setup_openhands_config ) 2>&1)"
-    llm="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); l=d.get("agent_settings", d).get("llm", {}); print(l.get("model"), l.get("max_input_tokens"))' "$home/.openhands/settings.json" 2>&1)"
-    [[ "$out" == *"$d/truncated.json"* ]] || { ok=0; echo "openhands: path not named: $out" >&2; }
-    [[ "$out" == *Traceback* ]] && { ok=0; echo "openhands: traceback: $out" >&2; }
-    [[ "$llm" == "openai/l1-orchestrator None" ]] || { ok=0; echo "openhands default: $llm" >&2; }
     rm -rf "$d"
     if (( ok )); then pass; else fail "a broken model catalog is not reported cleanly"; fi
 fi
@@ -151,9 +139,8 @@ PY
 fi
 
 if it "the router declarations do not drift from each other"; then
-    # tools/audit-router.py --offline compares combos.json against opencode.jsonc,
-    # and the OpenHands tier profiles, and rejects any
-    # combo-bypassing direct ref. Live gateway/proxy probes are the operator
+    # tools/audit-router.py --offline compares combos.json against opencode.jsonc
+    # and rejects any combo-bypassing direct ref. Live gateway/proxy probes are the operator
     # path (no --offline); CI stays deterministic.
     out="$(python3 tools/audit-router.py --offline 2>&1)"; rc=$?
     assert_ok "$rc"
@@ -162,9 +149,9 @@ fi
 
 if it "the IDE model lists match catalog/ide-models.json (sync-ide-models --check)"; then
     # catalog/ide-models.json is the single source for the gateway model list
-    # (ids, names, windows, membership). opencode.jsonc and the OpenHands
-    # tier spec + config.toml carry generated copies; --check exits 1 with a
-    # diff when one drifted (fix: python3 tools/sync-ide-models.py).
+    # (ids, names, windows, membership). opencode.jsonc carries a
+    # generated copy; --check exits 1 with a
+    # diff when it drifted (fix: python3 tools/sync-ide-models.py).
     out="$(python3 tools/sync-ide-models.py --check 2>&1)"; rc=$?
     if [[ $rc -eq 0 ]]; then pass; else fail "rc=$rc $(printf '%s\n' "$out" | tail -n 20)"; fi
 fi
@@ -540,16 +527,6 @@ PY
             || { ok=0; echo "$oid (has a live leg today) was wrongly counted all-unavailable" >&2; }
     done
     if (( ok )); then pass; else fail "the real registry's dead providers do not reach apply.sh's plan"; fi
-fi
-
-# start-stack.sh sits in configuration/, one level below the repo root. A
-# `/../..` root pointed at the repo's parent, so the OpenHands tier-profile
-# sync was never found and every start printed "reported a problem".
-if it "start-stack.sh resolves the repo root for the profile sync"; then
-    expr="$(grep -m1 '_ss_root=' configuration/start-stack.sh | sed -e 's/^[^=]*=//' -e 's/\${BASH_SOURCE\[0\]}/configuration\/start-stack.sh/')"
-    got="$(eval "printf '%s' $expr")"
-    if [[ -f "$got/tools/sync-openhands-profiles.py" ]]; then pass
-    else fail "_ss_root resolved to '$got'"; fi
 fi
 
 # tools/autoos-agent.py - dry runs only: nothing is spawned or fetched.
@@ -1045,7 +1022,7 @@ fi
 # gated on a fresh render; ide-models.json is byte-exact, the rest semantic.
 if it "registry: no generated file drifts"; then
     tmp_ide="$(mktemp)"
-    out="$(python3 tests/test_registry_render.py 2>&1 && python3 tools/registry.py render omniroute --check 2>&1 && python3 tools/registry.py render litellm --check 2>&1 && python3 tools/registry.py render ide --check 2>&1 && python3 tools/registry.py render openhands --check 2>&1 && python3 tools/registry.py render models-doc --check 2>&1 && python3 tools/registry.py render ide --out "$tmp_ide" 2>&1 && { cmp -s "$tmp_ide" catalog/ide-models.json || { echo "ide-models.json differs byte-exact from render ide (run: python3 tools/registry.py render ide --out catalog/ide-models.json)"; exit 1; }; })" && pass || fail "$(printf '%s\n' "$out" | tail -n 20)"
+    out="$(python3 tests/test_registry_render.py 2>&1 && python3 tools/registry.py render omniroute --check 2>&1 && python3 tools/registry.py render litellm --check 2>&1 && python3 tools/registry.py render ide --check 2>&1 && python3 tools/registry.py render models-doc --check 2>&1 && python3 tools/registry.py render ide --out "$tmp_ide" 2>&1 && { cmp -s "$tmp_ide" catalog/ide-models.json || { echo "ide-models.json differs byte-exact from render ide (run: python3 tools/registry.py render ide --out catalog/ide-models.json)"; exit 1; }; })" && pass || fail "$(printf '%s\n' "$out" | tail -n 20)"
     rm -f "$tmp_ide"
 fi
 
@@ -1109,10 +1086,6 @@ fi
 
 if it "benchmark-toolcalls: tool-call benchmark cases and scoring (unit tests)"; then
     out="$(python3 tests/test_benchmark_toolcalls.py 2>&1)" && pass || fail "$(printf '%s\n' "$out" | tail -n 20)"
-fi
-
-if it "sync-openhands-profiles: host.docker.internal counts only when it resolves to this machine (unit tests)"; then
-    out="$(python3 tests/test_sync_openhands_hdi.py 2>&1)" && pass || fail "$(printf '%s\n' "$out" | tail -n 20)"
 fi
 
 # tools/probe-ledger.py: the availability ledger - measured per-leg serving
@@ -1519,7 +1492,7 @@ for p in sorted(glob.glob("catalog/*.json")):
     profiles = set(d.get("profiles", {}).keys())
     for g in d.get("categories", []):
         for c in g.get("components", []):
-            if c["id"] not in ("litellm", "opencode-cli", "omniroute", "openhands-docker"):
+            if c["id"] not in ("litellm", "opencode-cli", "omniroute"):
                 continue
             for prof in c.get("profiles", []):
                 if prof not in profiles:
@@ -1597,7 +1570,7 @@ fi
 
 if it "phone URLs are documented without secrets"; then
     ok=1
-    for frag in "<tail-ip>:3000" "<tail-ip>:4096" "healthcheck"; do
+    for frag in "<tail-ip>:4096" "healthcheck"; do
         grep -q "$frag" docs/troubleshooting.md || { ok=0; echo "missing: $frag" >&2; }
     done
     grep -qE 'sk-[A-Za-z0-9]{10,}' docs/troubleshooting.md && ok=0

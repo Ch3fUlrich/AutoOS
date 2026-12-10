@@ -22,14 +22,10 @@ REGISTRY_PATH = ROOT / "catalog" / "ai-registry.json"
 SOURCES = {
     "catalog": ROOT / "catalog" / "ide-models.json",
     "opencode": ROOT / "opencode.jsonc",
-    "tier_profiles": ROOT / "configuration" / "openhands" / "tier-profiles.json",
-    "openhands_toml": ROOT / "configuration" / "openhands" / "config.toml",
 }
 FLAGS = {
     "catalog": "--catalog",
     "opencode": "--opencode",
-    "tier_profiles": "--tier-profiles",
-    "openhands_toml": "--openhands-toml",
 }
 
 
@@ -63,7 +59,7 @@ def managed_models(text, gateway):
 
 
 class Sandbox:
-    """Temp copies of the four files plus a runner pointed at them."""
+    """Temp copies of the files plus a runner pointed at them."""
 
     def __init__(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -204,13 +200,6 @@ class WriteTests(SandboxCase):
         # 35148c5c made ovh the head) - the drift here only changes output.
         self.assertEqual(t1["limit"], {"context": 128000, "output": 40000})
         self.assertEqual(oc["providers"]["litellm"]["models"]["l3-driver"]["limit"]["context"], 65536)
-        spec = json.loads(self.box.text("tier_profiles"))
-        by_id = {t["id"]: t for t in spec["tiers"]}
-        self.assertEqual(by_id["l2-worker-clean"]["max_output_tokens"], 40000)
-        self.assertEqual(by_id["litellm-l3-driver"]["max_input_tokens"], 65536)
-        toml = self.box.text("openhands_toml")
-        section = toml.split("[llm.l3-driver]", 1)[1].split("\n[", 1)[0]
-        self.assertIn("max_input_tokens = 65536", section)
 
     def test_everything_outside_the_managed_regions_is_untouched(self):
         original = self.box.text("opencode")
@@ -420,19 +409,6 @@ class UnusableInputTests(SandboxCase):
         self.box.save_catalog(doc)
         self.assert_refused("l2-worker")
 
-    def test_a_tier_profile_for_a_model_the_catalog_does_not_offer_there(self):
-        spec = json.loads(self.box.text("tier_profiles"))
-        spec["tiers"].append({"id": "litellm-t4-rag", "gateway": "litellm", "model": "openai/t4-rag",
-                              "max_input_tokens": 1, "max_output_tokens": 1, "reasoning": False})
-        self.box.write("tier_profiles", json.dumps(spec, indent=2, ensure_ascii=False) + "\n")
-        self.assert_refused("litellm-t4-rag")
-
-    def test_a_catalog_openhands_model_with_no_tier_profile(self):
-        doc = self.box.catalog()
-        model(doc, "t4-rag")["surfaces"]["litellm"].append("openhands")
-        self.box.save_catalog(doc)
-        self.assert_refused("litellm-t4-rag")
-
     def test_non_list_effort_ladder_is_refused(self):
         doc = self.box.catalog()
         model(doc, "l2-worker")["effort_ladder"] = "low"
@@ -464,42 +440,8 @@ class UnusableInputTests(SandboxCase):
         self.assert_refused("effort_ladder", "duplicate")
 
 
-class TomlUnknownModelTests(SandboxCase):
-    """A dev-path table naming a model the catalog does not know is the
-    user's own: it is reported and left alone, and the rest still syncs."""
-
-    def setUp(self):
-        super().setUp()
-        text = self.box.text("openhands_toml").replace(
-            'model = "openai/t4-rag"', 'model = "openai/t9-gone"')
-        # A table of the user's own, with token lines the sync would own if
-        # it named a catalog model.
-        text = text.replace("[llm.t4-rag]", "[llm.mine]")
-        self.box.write("openhands_toml", text)
-        section = text.split("[llm.mine]", 1)[1].split("\n[", 1)[0]
-        self.mine = section
-
-    def test_check_warns_and_stays_clean(self):
-        result = self.box.run("--check")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("WARNING", result.stderr)
-        self.assertIn("t9-gone", result.stderr)
-        self.assertIn("[llm.mine]", result.stderr)
-
-    def test_write_leaves_that_table_untouched_and_syncs_the_rest(self):
-        doc = self.box.catalog()
-        model(doc, "l3-driver")["context"] = 65536
-        self.box.save_catalog(doc)
-        result = self.box.run()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        toml = self.box.text("openhands_toml")
-        self.assertEqual(toml.split("[llm.mine]", 1)[1].split("\n[", 1)[0], self.mine)
-        t3 = toml.split("[llm.l3-driver]", 1)[1].split("\n[", 1)[0]
-        self.assertIn("max_input_tokens = 65536", t3)
-
-
 class RegistrySandbox:
-    """Temp copies of catalog/ai-registry.json plus the three generated files,
+    """Temp copies of catalog/ai-registry.json plus the generated file,
     and a runner pointed at them via --registry (no --catalog): task A4c's
     retarget of tools/sync-ide-models.py's default (unflagged) data source from
     catalog/ide-models.json to a fresh render of the registry
@@ -510,7 +452,7 @@ class RegistrySandbox:
         self.dir = Path(self._tmp.name)
         self.paths = {"registry": self.dir / REGISTRY_PATH.name}
         shutil.copyfile(REGISTRY_PATH, self.paths["registry"])
-        for key in ("opencode", "tier_profiles", "openhands_toml"):
+        for key in ("opencode",):
             src = SOURCES[key]
             dst = self.dir / src.name
             shutil.copyfile(src, dst)
@@ -524,8 +466,6 @@ class RegistrySandbox:
             sys.executable, str(TOOL),
             "--registry", str(self.paths["registry"]),
             "--opencode", str(self.paths["opencode"]),
-            "--tier-profiles", str(self.paths["tier_profiles"]),
-            "--openhands-toml", str(self.paths["openhands_toml"]),
         ]
         return subprocess.run(args + list(extra), capture_output=True, text=True, encoding="utf-8")
 
@@ -582,14 +522,6 @@ class RegistrySourcedTests(unittest.TestCase):
         self.assertEqual(oc["providers"]["omniroute"]["models"]["l3-driver"]["limit"]["context"], 65536)
         self.assertEqual(oc["providers"]["litellm"]["models"]["l3-driver"]["limit"]["context"], 65536)
         self.assertEqual(oc["providers"]["litellm"]["models"]["l3-driver-paid"]["limit"]["output"], 40000)
-
-        spec = json.loads(self.box.text("tier_profiles"))
-        by_id = {t["id"]: t for t in spec["tiers"]}
-        self.assertEqual(by_id["l3-driver"]["max_input_tokens"], 65536)
-
-        toml = self.box.text("openhands_toml")
-        section = toml.split("[llm.l3-driver]", 1)[1].split("\n[", 1)[0]
-        self.assertIn("max_input_tokens = 65536", section)
 
         second = self.box.run()
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)

@@ -24,12 +24,11 @@ TOOLS = ROOT / "tools"
 LOADER = TOOLS / "registry_loader.py"
 REGISTRY = TOOLS / "registry.py"
 
-# The four tools that each used to carry their own _load_registry_tool() copy.
+# The tools that each used to carry their own _load_registry_tool() copy.
 CONSUMERS = (
     "sync-ide-models.py",
     "audit-router.py",
     "mirror-litellm-env.py",
-    "sync-openhands-profiles.py",
 )
 
 

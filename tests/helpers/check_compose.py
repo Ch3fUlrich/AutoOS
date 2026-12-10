@@ -97,8 +97,6 @@ def main(path):
         if re.search(r"(sk-[A-Za-z0-9]{8,}|PASSWORD=\S|_KEY: ['\"]?[A-Za-z0-9]{12,})", body):
             bad.append(name + ": inline secret")
     om, oc = svc.get("omniroute", ""), svc.get("opencode", "")
-    if "openhands" in svc:
-        bad.append("openhands: service removed from the stack")
     # opencode's exposure (incident D-2542): its OWN publish variable, loopback
     # by default. The root UI answers without a password, so :4096 must never
     # ride AUTOOS_STACK_BIND and never default to a wildcard - AUTOOS_STACK_BIND

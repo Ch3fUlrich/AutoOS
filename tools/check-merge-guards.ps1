@@ -26,7 +26,6 @@ function Step {
 }
 
 Step 'harness unit tests' { python tests/test_agent_harness.py 2>&1 | Select-Object -Last 3 }
-Step 'vendored mirror guard' { python tests/check-vendored.py 2>&1 | Select-Object -Last 3 }
 
 $prevAction = $ErrorActionPreference
 try {

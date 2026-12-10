@@ -298,14 +298,14 @@ Test-Case 'registry model reads match python legacy_models on the real catalog' 
 Test-Case 'registry: no generated file drifts' {
     # Routing v2 spec 3.2 D11 (task A5f): every generated file must match a
     # fresh `python3 tools/registry.py render <t> --check` (omniroute, litellm,
-    # ide, openhands, models-doc); catalog/ide-models.json is byte-exact, not
+    # ide, models-doc); catalog/ide-models.json is byte-exact, not
     # only semantically (regenerate: python3 tools/registry.py render ide
     # --out catalog/ide-models.json).
     # TORDER 2026-10-01: combo-contract gate (fail-closed) runs here too.
     if (-not (Get-Command python3 -ErrorAction SilentlyContinue)) { Skip 'python3 absent'; return }
     $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     try {
-        foreach ($t in @('omniroute', 'litellm', 'ide', 'openhands', 'models-doc')) {
+        foreach ($t in @('omniroute', 'litellm', 'ide', 'models-doc')) {
             $out = & python3 (Join-Path $Root 'tools\registry.py') render $t --check 2>&1 | Out-String; $rc = $LASTEXITCODE
             Assert-True ($rc -eq 0) "render $t drift: $out"
         }
@@ -4801,11 +4801,11 @@ Test-Case 'Add-AutoOSProfileLine -Prepend puts the line first, exactly once' {
     New-Item -ItemType Directory -Path $tmp -Force | Out-Null
     $p = Join-Path $tmp 'Microsoft.PowerShell_profile.ps1'
     Set-Content -Path $p -Value 'Write-Host slow-profile' -Encoding utf8
-    $line = "if (`$env:AI_AGENT -eq 'openhands') { return }"
+    $line = "if (`$env:AI_AGENT -eq 'sample-agent') { return }"
     try {
         Initialize-AutoOSInstaller -DryRun:$false -Answers @{} -RepoRoot $Root
-        Add-AutoOSProfileLine -Prepend -ProfilePath $p -Line $line -Marker "AI_AGENT -eq 'openhands'" 6>$null
-        Add-AutoOSProfileLine -Prepend -ProfilePath $p -Line $line -Marker "AI_AGENT -eq 'openhands'" 6>$null
+        Add-AutoOSProfileLine -Prepend -ProfilePath $p -Line $line -Marker "AI_AGENT -eq 'sample-agent'" 6>$null
+        Add-AutoOSProfileLine -Prepend -ProfilePath $p -Line $line -Marker "AI_AGENT -eq 'sample-agent'" 6>$null
         $lines = @(Get-Content -Path $p)
         Assert-Equal $lines[0] '# added by AutoOS'
         Assert-Equal $lines[1] $line
@@ -4841,10 +4841,10 @@ Test-Case 'Add-AutoOSProfileLine -Prepend goes after a using/param preamble' {
     New-Item -ItemType Directory -Path $tmp -Force | Out-Null
     $p = Join-Path $tmp 'Microsoft.PowerShell_profile.ps1'
     [IO.File]::WriteAllText($p, "using namespace System.Text`r`nparam([string]`$x)`r`nWrite-Host slow-profile`r`n")
-    $line = "if (`$env:AI_AGENT -eq 'openhands') { return }"
+    $line = "if (`$env:AI_AGENT -eq 'sample-agent') { return }"
     try {
         Initialize-AutoOSInstaller -DryRun:$false -Answers @{} -RepoRoot $Root
-        Add-AutoOSProfileLine -Prepend -ProfilePath $p -Line $line -Marker "AI_AGENT -eq 'openhands'" 6>$null
+        Add-AutoOSProfileLine -Prepend -ProfilePath $p -Line $line -Marker "AI_AGENT -eq 'sample-agent'" 6>$null
         $lines = @(Get-Content -Path $p)
         Assert-Equal $lines[0] 'using namespace System.Text'
         Assert-Equal $lines[1] 'param([string]$x)'
@@ -4898,237 +4898,6 @@ Test-Case 'mcp pins: the client excludeTools list equals serena.excluded_tools' 
     Assert-True ($src -match 'excludeTools\s*=\s*@\(Get-AutoOSSerenaExcludedTools\)') 'the Antigravity serena spec does not use Get-AutoOSSerenaExcludedTools'
     Assert-True ($src -match '\$canonical = @\(Get-AutoOSSerenaExcludedTools\)') 'Set-AutoOSSerenaExclusions does not use Get-AutoOSSerenaExcludedTools'
     Assert-True ($src -notmatch "excludeTools\s*=\s*@\('onboarding'") 'a hardcoded excludeTools list is still present'
-}
-
-Test-Case 'the embedded OpenHands setup script writes the resolved Ollama address' {
-    # Runs the real here-string against a temp ~/.openhands. USERPROFILE, HOME
-    # and LOCALAPPDATA point into the temp dir too, so its uv-cache walk finds
-    # nothing and no file outside the temp dir is read or written.
-    $py = Get-Command python, python3 -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $py) { Skip 'no python on PATH'; return }
-    $src = Get-Content (Join-Path $Root 'lib\windows\AutoOS.Install.psm1') -Raw -Encoding UTF8
-    $script = [regex]::Match($src, "(?s)\`$setupScript = @'\r?\n(.*?)\r?\n'@").Groups[1].Value
-    $tmp = Join-Path ([IO.Path]::GetTempPath()) "autoos-oh-e2e-$PID"
-    $oh = Join-Path $tmp '.openhands'
-    $null = New-Item -ItemType Directory -Force -Path (Join-Path $oh 'profiles'), (Join-Path $oh 'agent-profiles')
-    $saved = @{ OLLAMA_BASE_URL = $env:OLLAMA_BASE_URL; USERPROFILE = $env:USERPROFILE; HOME = $env:HOME; LOCALAPPDATA = $env:LOCALAPPDATA }
-    try {
-        $env:OLLAMA_BASE_URL = 'http://ollama:11434/v1'
-        $env:USERPROFILE = $tmp; $env:HOME = $tmp; $env:LOCALAPPDATA = $tmp
-        & $py.Source -c $script $oh 'null' 'null' 'null' 'null' $Root *> $null
-        $profile = Get-Content (Join-Path $oh 'profiles\ollama-qwen2.5-coder.json') -Raw | ConvertFrom-Json
-        $settings = Get-Content (Join-Path $oh 'settings.json') -Raw | ConvertFrom-Json
-        # LiteLLM's ollama routes append /api/...: a /v1 base gives 404 (measured 2026-09-19);
-        # ollama_chat/ uses /api/chat, which supports tool calls. OpenCode keeps /v1.
-        Assert-Equal $profile.base_url 'http://ollama:11434'
-        Assert-Equal $profile.model 'ollama_chat/qwen2.5-coder:7b'
-        Assert-Equal $settings.agent_settings.llm.base_url 'http://ollama:11434'
-        Assert-Equal $settings.agent_settings.llm.model 'ollama_chat/qwen2.5-coder:7b'
-        Assert-True (Test-Path (Join-Path $oh 'agent-profiles\claude-sonnet.json')) 'non-role vendored agent profile not copied'
-        Assert-True (-not (Test-Path (Join-Path $oh 'agent-profiles\orchestrator.json'))) 'role profile copied by the embedded script instead of the generator'
-        # OpenHands ignores an MCP timeout today and may soon read it as milliseconds (#3254)
-        Assert-True (-not @($settings.agent_settings.mcp_config.PSObject.Properties.Value | Where-Object { $_.PSObject.Properties.Name -contains 'timeout' })) 'an MCP server still has a timeout'
-        # every MCP server is pinned: a floating npx/uvx spec changes under the user.
-        # Expected specs come from the harness, the one source of truth for the pins.
-        $harness = Get-Content (Join-Path $Root 'catalog\agent-harness.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-        $pins = [ordered]@{}
-        foreach ($p in $harness.mcp_servers.PSObject.Properties) { $pins[$p.Name] = $p.Value.package }
-        foreach ($k in $pins.Keys) { Assert-Contains $settings.agent_settings.mcp_config.$k.args $pins[$k] }
-    } finally {
-        foreach ($k in $saved.Keys) {
-            # an unset variable must be unset again, not left pointing at $tmp
-            if ($null -eq $saved[$k]) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
-            else { Set-Item "env:$k" -Value $saved[$k] }
-        }
-        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-    }
-}
-
-Test-Case 'the embedded OpenHands setup script writes gateway tier profiles' {
-    # Tier profiles (omniroute-tier* + litellm-tier*) route OpenHands through
-    # the gateways for the 3-level hierarchy. Same temp-dir isolation as the
-    # Ollama test.
-    $py = Get-Command python, python3 -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $py) { Skip 'no python on PATH'; return }
-    $src = Get-Content (Join-Path $Root 'lib\windows\AutoOS.Install.psm1') -Raw -Encoding UTF8
-    $script = [regex]::Match($src, "(?s)\`$setupScript = @'\r?\n(.*?)\r?\n'@").Groups[1].Value
-    $tmp = Join-Path ([IO.Path]::GetTempPath()) "autoos-oh-tier-$PID"
-    $oh = Join-Path $tmp '.openhands'
-    $null = New-Item -ItemType Directory -Force -Path (Join-Path $oh 'profiles'), (Join-Path $oh 'agent-profiles')
-    $saved = @{ OLLAMA_BASE_URL = $env:OLLAMA_BASE_URL; USERPROFILE = $env:USERPROFILE; HOME = $env:HOME; LOCALAPPDATA = $env:LOCALAPPDATA }
-    try {
-        $env:OLLAMA_BASE_URL = 'http://ollama:11434/v1'
-        $env:USERPROFILE = $tmp; $env:HOME = $tmp; $env:LOCALAPPDATA = $tmp
-        & $py.Source -c $script $oh 'null' 'null' 'null' 'null' $Root 'test-omni-key' *> $null
-        $t1 = Get-Content (Join-Path $oh 'profiles\l1-orchestrator.json') -Raw | ConvertFrom-Json
-        $t3 = Get-Content (Join-Path $oh 'profiles\l3-driver.json') -Raw | ConvertFrom-Json
-        Assert-Equal $t1.model 'openai/l1-orchestrator'
-        Assert-Equal $t1.base_url 'http://host.docker.internal:20128/v1'
-        Assert-Equal $t1.api_key 'test-omni-key'
-        Assert-Equal $t1.reasoning_effort 'high'
-        Assert-Equal $t3.model 'openai/l3-driver'
-        Assert-Equal $t3.reasoning_effort 'none'
-        Assert-True ($t3.enable_encrypted_reasoning -eq $false) 't3 thinking not opted out'
-        Assert-True (Test-Path (Join-Path $oh 'profiles\l2-worker-clean.json')) 'clean twin missing'
-        $lp = (Get-Content (Join-Path $oh 'settings.json') -Raw | ConvertFrom-Json).llm_profiles
-        Assert-True ($null -ne $lp.profiles.'l1-orchestrator') 't1 not published to llm_profiles'
-        Assert-Equal $lp.active 'l1-orchestrator'
-    } finally {
-        foreach ($k in $saved.Keys) {
-            if ($null -eq $saved[$k]) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
-            else { Set-Item "env:$k" -Value $saved[$k] }
-        }
-        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-    }
-}
-
-Test-Case 'the embedded OpenHands setup script writes no tier profiles without a key' {
-    $py = Get-Command python, python3 -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $py) { Skip 'no python on PATH'; return }
-    $src = Get-Content (Join-Path $Root 'lib\windows\AutoOS.Install.psm1') -Raw -Encoding UTF8
-    $script = [regex]::Match($src, "(?s)\`$setupScript = @'\r?\n(.*?)\r?\n'@").Groups[1].Value
-    $tmp = Join-Path ([IO.Path]::GetTempPath()) "autoos-oh-notier-$PID"
-    $oh = Join-Path $tmp '.openhands'
-    $null = New-Item -ItemType Directory -Force -Path (Join-Path $oh 'profiles'), (Join-Path $oh 'agent-profiles')
-    $saved = @{ OLLAMA_BASE_URL = $env:OLLAMA_BASE_URL; USERPROFILE = $env:USERPROFILE; HOME = $env:HOME; LOCALAPPDATA = $env:LOCALAPPDATA }
-    try {
-        $env:OLLAMA_BASE_URL = 'http://ollama:11434/v1'
-        $env:USERPROFILE = $tmp; $env:HOME = $tmp; $env:LOCALAPPDATA = $tmp
-        & $py.Source -c $script $oh 'null' 'null' 'null' 'null' $Root 'null' *> $null
-        Assert-True (-not (Test-Path (Join-Path $oh 'profiles\l1-orchestrator.json'))) 'tier profile written without a key'
-    } finally {
-        foreach ($k in $saved.Keys) {
-            if ($null -eq $saved[$k]) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
-            else { Set-Item "env:$k" -Value $saved[$k] }
-        }
-        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-    }
-}
-
-Test-Case 'tier profiles come from the spec, installer and tool agree' {
-    # configuration/openhands/tier-profiles.json is the single source; the
-    # embedded installer and tools/sync-openhands-profiles.py must project it
-    # byte-identically for the same key, or install-time and start-time drift.
-    $py = Get-Command python, python3 -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $py) { Skip 'no python on PATH'; return }
-    $spec = Get-Content (Join-Path $Root 'configuration\openhands\tier-profiles.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    # The expected tiers are the registry's own render: membership follows
-    # provider servability, the push-priority ORDER is the human-approved pin in
-    # tools/registry.py OPENHANDS_TIER_ORDER. Derived, never re-pinned, so the
-    # next provider flip needs no edit here (lesson PROVPIN 2026-09-27).
-    $derive = @'
-import json, os, sys
-root = sys.argv[1]
-sys.path.insert(0, os.path.join(root, 'tools'))
-import registry
-reg = json.load(open(os.path.join(root, 'catalog', 'ai-registry.json'), encoding='utf-8'))
-spec = json.load(open(os.path.join(root, 'configuration', 'openhands', 'tier-profiles.json'), encoding='utf-8'))
-tiers = spec.get('tiers') or []
-if not tiers:
-    print('spec-empty')
-else:
-    print(','.join(registry.openhands_diff(registry.render_openhands(reg), spec)))
-'@
-    $derivePath = Join-Path ([IO.Path]::GetTempPath()) "autoos-tierspec-derive-$PID.py"
-    [IO.File]::WriteAllText($derivePath, $derive)
-    try {
-        $deriveOut = & $py.Source $derivePath $Root 2>&1 | Out-String
-    } finally {
-        Remove-Item $derivePath -Force -ErrorAction SilentlyContinue
-    }
-    Assert-Equal $deriveOut.Trim() '' 'tier-profiles.json is not the registry render (run: python3 tools/registry.py render openhands)'
-    # Base URLs are infrastructure, not provider state - pinned on purpose.
-    Assert-Equal $spec.gateway_base_url 'http://host.docker.internal:20128/v1'
-    Assert-Equal $spec.litellm_base_url 'http://host.docker.internal:4000/v1'
-    foreach ($t in $spec.tiers) {
-        # Every tier names a provider-qualified model; which providers answer is
-        # registry state (checked by the render above), not a list repeated here.
-        Assert-True ($t.model -match '/') "$($t.id) model is not provider-qualified"
-    }
-    $body = (Get-Command Set-AutoOSOpenHandsConfig).Definition
-    Assert-True ($body -match 'tier-profiles\.json') 'installer does not read the tier spec (inline tiers drift)'
-    $tmpA = Join-Path ([IO.Path]::GetTempPath()) "autoos-tierspecA-$PID"
-    $tmpB = Join-Path ([IO.Path]::GetTempPath()) "autoos-tierspecB-$PID"
-    $keys = Join-Path $tmpB 'api-keys.yml'
-    $litEnv = Join-Path $tmpB '.env'
-    # The generator prefers env over the keys file: force the fixture path by
-    # hiding any ambient key (the suite never asserts on live system state).
-    $realOmniKey = $env:AUTOOS_OMNIROUTE_KEY
-    $realLitKey = $env:LITELLM_MASTER_KEY
-    $realLitApiKey = $env:AUTOOS_LITELLM_API_KEY
-    $realHostName = $env:AUTOOS_HOST_NAME
-    try {
-        $null = New-Item -ItemType Directory -Force -Path $tmpA, $tmpB
-        Remove-Item Env:AUTOOS_OMNIROUTE_KEY -ErrorAction SilentlyContinue
-        Remove-Item Env:LITELLM_MASTER_KEY -ErrorAction SilentlyContinue
-        Remove-Item Env:AUTOOS_LITELLM_API_KEY -ErrorAction SilentlyContinue
-        $env:AUTOOS_HOST_NAME = 'testhost'
-        'omniroute_testhost: test-omni-key' | Out-File $keys -Encoding utf8
-        'openrouter: test-or-key' | Out-File $keys -Append -Encoding utf8
-        'LITELLM_MASTER_KEY=test-lit-key' | Out-File $litEnv -Encoding utf8
-        $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-        try { & $py.Source (Join-Path $Root 'tools\sync-openhands-profiles.py') --openhands-dir $tmpA --keys-file $keys --litellm-env $litEnv *> $null }
-        finally { $ErrorActionPreference = $prev }
-        Assert-Equal $LASTEXITCODE 0 'generator failed'
-        # Every spec tier has a key in the fixture, so exactly one profile per
-        # tier must come out - derived from the spec, never a pinned count.
-        Assert-Equal (@(Get-ChildItem (Join-Path $tmpA 'profiles') -Filter '*.json').Count) @($spec.tiers).Count 'generator wrote a different number of profiles than the spec lists'
-        # The spec's own tier ids are the expected filenames — derived, never a
-        # pinned list of profile names.
-        foreach ($t in @($spec.tiers)) {
-            Assert-True (Test-Path (Join-Path $tmpA "profiles\$($t.id).json")) "$($t.id).json missing"
-        }
-        # Project one gateway tier and one litellm tier (whichever the registry
-        # currently renders) to prove the key and endpoint wiring, instead of
-        # naming tiers that go stale when a provider flips.
-        $gwTier = @($spec.tiers | Where-Object { $_.id -notlike 'litellm-*' }) | Select-Object -First 1
-        $litTier = @($spec.tiers | Where-Object { $_.id -like 'litellm-*' }) | Select-Object -First 1
-        $t1 = Get-Content (Join-Path $tmpA "profiles\$($gwTier.id).json") -Raw | ConvertFrom-Json
-        Assert-Equal $t1.model $gwTier.model
-        Assert-Equal $t1.api_key 'test-omni-key'
-        $lt = Get-Content (Join-Path $tmpA "profiles\$($litTier.id).json") -Raw | ConvertFrom-Json
-        Assert-Equal $lt.model $litTier.model
-        Assert-Equal $lt.base_url 'http://host.docker.internal:4000/v1'
-        Assert-Equal $lt.api_key 'test-lit-key'
-        # A direct-provider tier (the only kind that carries its own base_url)
-        # takes its OWN key and endpoint, not the gateway's - the effort-ladder
-        # surface. Derived from the spec, so it asserts whatever the registry
-        # renders today and needs no re-pin when that route flips.
-        foreach ($d in @($spec.tiers | Where-Object { $_.PSObject.Properties.Name -contains 'base_url' })) {
-            $directProfile = Get-Content (Join-Path $tmpA "profiles\$($d.id).json") -Raw | ConvertFrom-Json
-            Assert-Equal $directProfile.base_url $d.base_url
-            Assert-Equal $directProfile.model $d.model
-            Assert-True ($directProfile.api_key -and $directProfile.api_key -ne 'test-omni-key' -and $directProfile.api_key -ne 'test-lit-key') "$($d.id) direct profile reused a gateway key"
-        }
-        # The same behaviour on a synthetic one-tier spec, so it is exercised
-        # even while the committed spec renders no direct tier.
-        $realOrKey = $env:OPENROUTER_API_KEY
-        try {
-            $syn = Join-Path $tmpB 'synthetic'
-            $null = New-Item -ItemType Directory -Force -Path $syn
-            [IO.File]::WriteAllText((Join-Path $syn 'spec.json'), '{"gateway_base_url": "http://gateway.invalid:20128/v1", "litellm_base_url": "http://litellm.invalid:4000/v1", "tiers": [{"id": "openrouter-muse-spark-1.3-contributor", "gateway": "openrouter", "base_url": "https://openrouter.ai/api/v1", "model": "openrouter/meta/muse-spark-1.3-contributor", "max_input_tokens": 131072, "max_output_tokens": 32768, "reasoning": true}]}')
-            Remove-Item Env:OPENROUTER_API_KEY -ErrorAction SilentlyContinue
-            & $py.Source (Join-Path $Root 'tools\sync-openhands-profiles.py') --spec (Join-Path $syn 'spec.json') --openhands-dir (Join-Path $syn 'oh') --keys-file $keys --litellm-env $litEnv *> $null
-            Assert-Equal $LASTEXITCODE 0 'synthetic generator failed'
-            $direct = Get-Content (Join-Path $syn 'oh\profiles\openrouter-muse-spark-1.3-contributor.json') -Raw | ConvertFrom-Json
-            Assert-Equal $direct.api_key 'test-or-key'
-            Assert-Equal $direct.base_url 'https://openrouter.ai/api/v1'
-            Assert-Equal $direct.model 'openrouter/meta/muse-spark-1.3-contributor'
-        } finally {
-            if ($null -eq $realOrKey) { Remove-Item Env:OPENROUTER_API_KEY -ErrorAction SilentlyContinue }
-            else { $env:OPENROUTER_API_KEY = $realOrKey }
-        }
-    } finally {
-        if ($null -eq $realHostName) { Remove-Item Env:AUTOOS_HOST_NAME -ErrorAction SilentlyContinue }
-        else { $env:AUTOOS_HOST_NAME = $realHostName }
-        if ($null -eq $realOmniKey) { Remove-Item Env:AUTOOS_OMNIROUTE_KEY -ErrorAction SilentlyContinue }
-        else { $env:AUTOOS_OMNIROUTE_KEY = $realOmniKey }
-        if ($null -eq $realLitKey) { Remove-Item Env:LITELLM_MASTER_KEY -ErrorAction SilentlyContinue }
-        else { $env:LITELLM_MASTER_KEY = $realLitKey }
-        if ($null -eq $realLitApiKey) { Remove-Item Env:AUTOOS_LITELLM_API_KEY -ErrorAction SilentlyContinue }
-        else { $env:AUTOOS_LITELLM_API_KEY = $realLitApiKey }
-        Remove-Item $tmpA, $tmpB -Recurse -Force -ErrorAction SilentlyContinue
-    }
 }
 
 Test-Case 'autoos-agent plans tier runs without spawning or leaking a key' {
@@ -5826,69 +5595,6 @@ Test-Case "mirror-litellm-env's unit tests pass (registry-sourced, task A5c)" {
     Assert-Equal $rc 0 "mirror-litellm-env registry unit tests failed: $out"
 }
 
-Test-Case 'the embedded OpenHands setup script defaults to the gateway with a key' {
-    # Same temp-dir isolation as the Ollama test. With an OmniRoute key the
-    # default LLM must mirror the opencode t1 setup (openai/l1-orchestrator via the
-    # container-side gateway) instead of falling back to local Ollama.
-    $py = Get-Command python, python3 -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $py) { Skip 'no python on PATH'; return }
-    $src = Get-Content (Join-Path $Root 'lib\windows\AutoOS.Install.psm1') -Raw -Encoding UTF8
-    $script = [regex]::Match($src, "(?s)\`$setupScript = @'\r?\n(.*?)\r?\n'@").Groups[1].Value
-    $tmp = Join-Path ([IO.Path]::GetTempPath()) "autoos-oh-gw-$PID"
-    $oh = Join-Path $tmp '.openhands'
-    $null = New-Item -ItemType Directory -Force -Path (Join-Path $oh 'profiles'), (Join-Path $oh 'agent-profiles')
-    $saved = @{ OLLAMA_BASE_URL = $env:OLLAMA_BASE_URL; USERPROFILE = $env:USERPROFILE; HOME = $env:HOME; LOCALAPPDATA = $env:LOCALAPPDATA }
-    try {
-        $env:OLLAMA_BASE_URL = 'http://ollama:11434/v1'
-        $env:USERPROFILE = $tmp; $env:HOME = $tmp; $env:LOCALAPPDATA = $tmp
-        & $py.Source -c $script $oh 'null' 'null' 'null' 'null' $Root 'test-gw-key' *> $null
-        $settings = Get-Content (Join-Path $oh 'settings.json') -Raw | ConvertFrom-Json
-        Assert-Equal $settings.agent_settings.llm.model 'openai/l1-orchestrator'
-        Assert-Equal $settings.agent_settings.llm.base_url 'http://host.docker.internal:20128/v1'
-        Assert-Equal $settings.agent_settings.llm.api_key 'test-gw-key'
-        Assert-Equal $settings.agent_settings.llm.reasoning_effort 'high'
-    } finally {
-        foreach ($k in $saved.Keys) {
-            if ($null -eq $saved[$k]) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
-            else { Set-Item "env:$k" -Value $saved[$k] }
-        }
-        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-    }
-}
-
-Test-Case 'the embedded OpenHands setup script points omnigraph at the host, not at the container itself' {
-    # The app and its sandboxes run in Docker, where localhost is the container:
-    # omnigraph-server (published on the host's :8080) is reached through
-    # host.docker.internal, like the gateway URL the same file carries.
-    $py = Get-Command python, python3 -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $py) { Skip 'no python on PATH'; return }
-    $src = Get-Content (Join-Path $Root 'lib\windows\AutoOS.Install.psm1') -Raw -Encoding UTF8
-    $script = [regex]::Match($src, "(?s)\`$setupScript = @'\r?\n(.*?)\r?\n'@").Groups[1].Value
-    $tmp = Join-Path ([IO.Path]::GetTempPath()) "autoos-oh-omni-$PID"
-    $oh = Join-Path $tmp '.openhands'
-    $null = New-Item -ItemType Directory -Force -Path (Join-Path $oh 'profiles'), (Join-Path $oh 'agent-profiles')
-    $saved = @{ OLLAMA_BASE_URL = $env:OLLAMA_BASE_URL; USERPROFILE = $env:USERPROFILE; HOME = $env:HOME; LOCALAPPDATA = $env:LOCALAPPDATA }
-    try {
-        $env:OLLAMA_BASE_URL = 'http://ollama:11434/v1'
-        $env:USERPROFILE = $tmp; $env:HOME = $tmp; $env:LOCALAPPDATA = $tmp
-        & $py.Source -c $script $oh 'null' 'null' 'null' 'null' $Root 'test-gw-key' *> $null
-        $settings = Get-Content (Join-Path $oh 'settings.json') -Raw | ConvertFrom-Json
-        Assert-Equal $settings.agent_settings.mcp_config.omnigraph.env.OMNIGRAPH_BASE_URL 'http://host.docker.internal:8080'
-        Assert-Equal $settings.agent_settings.mcp_config.omnigraph.env.OMNIGRAPH_GRAPH_ID 'autoos'
-    } finally {
-        foreach ($k in $saved.Keys) {
-            if ($null -eq $saved[$k]) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
-            else { Set-Item "env:$k" -Value $saved[$k] }
-        }
-        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-    }
-}
-
-Test-Case 'agent harness installers: the OpenHands writer calls the generator and skips role profiles' {
-    Assert-True ($body -match "agent_harness\.py[\s'\)]*openhands") 'Set-AutoOSOpenHandsConfig does not call agent_harness.py openhands'
-    Assert-True ($body -match '_role_profiles') 'Set-AutoOSOpenHandsConfig does not skip role profiles'
-}
-
 Test-Case 'opencode user config carries global gateway providers without secrets' {
     # Tier routing must work in EVERY cwd, not just checkouts carrying the
     # repo opencode.jsonc. The Linux twin test runs the writer for real
@@ -5930,13 +5636,11 @@ Test-Case 'opencode user config: the direct meta provider needs META_API_KEY to 
 
 Test-Case 'agent harness installers: the OpenCode writer calls the generator' {
     $body = (Get-Command Set-AutoOSOpenCodeConfig).Definition
-    $hands = (Get-Command Set-AutoOSOpenHandsConfig).Definition
     Assert-True ($body -match 'agent_harness\.py') 'Set-AutoOSOpenCodeConfig does not call agent_harness.py'
     # LastIndexOf: the function's help comment also mentions %APPDATA%, so only
     # the final occurrence is the actual copy guard.
     Assert-True ($body.IndexOf('agent_harness.py') -lt $body.LastIndexOf('APPDATA')) 'agent_harness.py is not invoked before the APPDATA copy'
     Assert-True ($body -match 'Get-AutoOSSkillsSource') 'Set-AutoOSOpenCodeConfig does not use Get-AutoOSSkillsSource'
-    Assert-True ($hands -match 'Get-AutoOSSkillsSource') 'Set-AutoOSOpenHandsConfig does not use Get-AutoOSSkillsSource'
 }
 
 Test-Case 'ConvertFrom-AutoOSJsonc: comments and trailing commas, // inside a string survives' {
@@ -6017,38 +5721,6 @@ Test-Case "agent harness: the generator's unit tests pass" {
     } finally { $ErrorActionPreference = $prevAction; Remove-Item $log -ErrorAction SilentlyContinue }
 }
 
-Test-Case 'the embedded OpenHands setup script is valid Python' {    # Set-AutoOSOpenHandsConfig pipes a literal here-string to `python -c`.
-    # Nothing else parses it before a real install, so a missing `except`
-    # once shipped and silently broke every Windows OpenHands setup.
-    $py = Get-Command python, python3 -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $py) { Skip 'no python on PATH'; return }
-    $src = Get-Content (Join-Path $Root 'lib\windows\AutoOS.Install.psm1') -Raw -Encoding UTF8
-    $m = [regex]::Match($src, "(?s)\`$setupScript = @'\r?\n(.*?)\r?\n'@")
-    Assert-True $m.Success 'setupScript here-string not found'
-    $tmp = Join-Path ([IO.Path]::GetTempPath()) "autoos-oh-setup-$PID.py"
-    [IO.File]::WriteAllText($tmp, $m.Groups[1].Value)
-    try {
-        # NOTE: single-quoted -c string with doubled '' survives Windows
-        # PowerShell 5.1 native-argument quote stripping, which eats inner
-        # double quotes (NameError: name 'utf' is not defined).
-        $out = & $py.Source -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding=''utf-8'').read())' $tmp 2>&1
-        Assert-True ($LASTEXITCODE -eq 0) "embedded python does not parse: $out"
-        # No BARE double quote may appear in the embedded script: PowerShell
-        # 5.1 truncates a native argument at the first one it cannot marshal,
-        # silently cutting the script mid-file (measured 2026-09-21: 13677
-        # chars sent, 11107 received, IndentationError at the cut). Backslash-
-        # escaped quotes (\") travel as literal characters and are allowed.
-        $bare = [regex]::Matches($m.Groups[1].Value, '(?<!\\)"')
-        Assert-Equal $bare.Count 0 'bare double quote in embedded python (5.1 truncates there)'
-        # No 'enabled' key on OpenHands mcp_config entries: the live MCPServer
-        # schema forbids it (extra_forbidden -> /api/v1/settings 500s).
-        # (The opencode writer's PowerShell 'enabled = $true' is a different,
-        # schema-legal shape and is not matched here.)
-        $enb = [regex]::Matches($m.Groups[1].Value, "'enabled': True")
-        Assert-Equal $enb.Count 0 'enabled key in OpenHands mcp_config (live schema forbids it)'
-    } finally { Remove-Item $tmp -ErrorAction SilentlyContinue }
-}
-
 function Remove-TestDirLinks {
     # Delete every link directly under $Directory WITHOUT following it. Windows
     # PowerShell 5.1 follows a junction inside Remove-Item -Recurse and deletes
@@ -6063,134 +5735,7 @@ function Remove-TestDirLinks {
     }
 }
 
-Test-Case 'backup-once: Set-AutoOSOpenHandsConfig does not back up again when nothing changed' {
-    # The real writer with its real embedded setup script and agent generator,
-    # against a scratch home: HOME, USERPROFILE and LOCALAPPDATA point into a temp
-    # dir, the skills directory already exists (the writer links the repo skills
-    # into it; the links go before the tree does), Ollama's
-    # address is pinned (no probe), and every key the writer reads is a dummy or
-    # unset (so the repo's git-ignored api-keys.yml is never consulted).
-    # The one thing no variable redirects is the PowerShell profile under the real
-    # Documents folder, which the writer edits when one exists: skip on such a host.
-    $pyCmd = @(Get-Command python, py -ErrorAction SilentlyContinue)
-    $py3 = $null
-    if ($pyCmd.Count -eq 0) {
-        # A host that only has python3 (most Linux): the writer looks for `python`.
-        if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { $py3 = Get-Command python3 -ErrorAction SilentlyContinue }
-        if (-not $py3) { Skip 'no python on PATH'; return }
-    }
-    # (Empty on a Linux home without a Documents folder: nothing to protect there.)
-    $docs = [Environment]::GetFolderPath('MyDocuments')
-    if ($docs) {
-        foreach ($rel in @('PowerShell\Microsoft.PowerShell_profile.ps1', 'PowerShell\profile.ps1', 'WindowsPowerShell\Microsoft.PowerShell_profile.ps1', 'WindowsPowerShell\profile.ps1')) {
-            if (Test-Path -LiteralPath (Join-Path $docs $rel)) { Skip 'a real PowerShell profile exists and the writer would edit it'; return }
-        }
-    }
-    $envNames = @('USERPROFILE', 'HOME', 'LOCALAPPDATA', 'PATH', 'OLLAMA_BASE_URL', 'AUTOOS_OMNIROUTE_KEY', 'OPENROUTER_API_KEY', 'LITELLM_MASTER_KEY',
-                  'AUTOOS_LITELLM_API_KEY', 'META_API_KEY', 'MUSE_API_KEY', 'DEEPSEEK_API_KEY', 'CONTEXT7_API_KEY', 'OMNIGRAPH_TOKEN')
-    $savedEnv = @{}
-    foreach ($n in $envNames) { $savedEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
-    $savedHome = $HOME
-    $scratch = Join-Path ([IO.Path]::GetTempPath()) "autoos-ohbackup-$([Guid]::NewGuid().ToString('N'))"
-    $bin = Join-Path $scratch 'bin'
-    $ohDir = Join-Path $scratch '.openhands'
-    $settingsFile = Join-Path $ohDir 'settings.json'
-    # What an earlier AutoOS run leaves, plus a key and an MCP server of the user's own.
-    # enable_sub_agents is already there so the agent generator, which would add it,
-    # has nothing to rewrite: the only backup of run 1 is the writer's own.
-    # The theme is non-ASCII and the file is written with an explicit BOM: a backup
-    # that lost either would still read as the same text, so it is judged on bytes.
-    $theme = "caf$([char]0x00E9)-$([char]0x2603)"
-    $seed = '{"schema_version":2,"theme":"@THEME@","agent_settings":{"schema_version":4,"enable_sub_agents":true,"llm":{"model":"ollama_chat/qwen2.5-coder:7b","base_url":"http://127.0.0.1:11434"},"mcp_config":{"mine":{"transport":"stdio","command":"mine-mcp","args":[]}}}}'.Replace('@THEME@', $theme)
-    $runLogged = {
-        $log = Join-Path ([IO.Path]::GetTempPath()) "autoos-ohbackup-$([Guid]::NewGuid().ToString('N')).log"
-        try {
-            Initialize-AutoOSLog -Path $log
-            $null = Set-AutoOSOpenHandsConfig
-            Get-Content -LiteralPath $log -Raw -Encoding utf8
-        } finally {
-            Initialize-AutoOSLog -Path (Join-Path ([IO.Path]::GetTempPath()) 'autoos-unused.log')
-            Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
-        }
-    }
-    try {
-        # skills: exists up front. Documents: on Linux .NET only resolves
-        # the Documents folder when it exists, and the writer joins paths onto it.
-        $null = New-Item -ItemType Directory -Path $bin, (Join-Path $ohDir 'skills'), (Join-Path $scratch 'Documents') -Force
-        if ($py3) {
-            $fake = Join-Path $bin 'python'
-            [IO.File]::WriteAllText($fake, "#!/bin/sh`nexec '$($py3.Source)' `"`$@`"`n")
-            & chmod +x $fake
-        }
-        [IO.File]::WriteAllText($settingsFile, $seed, (New-Object Text.UTF8Encoding($true)))   # with a BOM
-        $seedBytes = [IO.File]::ReadAllBytes($settingsFile)
-        $seedB64 = [Convert]::ToBase64String($seedBytes)
-        if ($seedBytes.Length -lt 4 -or $seedBytes[0] -ne 239 -or $seedBytes[1] -ne 187 -or $seedBytes[2] -ne 191 -or @($seedBytes | Where-Object { $_ -gt 127 }).Count -le 3) { throw 'the seed must carry a BOM and a non-ASCII character, or the byte compare has nothing to lose' }
-        Set-Variable -Name HOME -Value $scratch -Force -Scope Global
-        $env:USERPROFILE = $scratch; $env:HOME = $scratch; $env:LOCALAPPDATA = $scratch
-        $env:PATH = "$bin$([IO.Path]::PathSeparator)$($savedEnv['PATH'])"
-        $env:OLLAMA_BASE_URL = 'http://127.0.0.1:11434/v1'
-        $env:AUTOOS_OMNIROUTE_KEY = 'test-omni-key'; $env:OPENROUTER_API_KEY = 'test-or-key'; $env:LITELLM_MASTER_KEY = 'test-lit-key'
-        foreach ($n in @('AUTOOS_LITELLM_API_KEY', 'META_API_KEY', 'MUSE_API_KEY', 'DEEPSEEK_API_KEY', 'CONTEXT7_API_KEY', 'OMNIGRAPH_TOKEN')) {
-            Remove-Item "env:$n" -ErrorAction SilentlyContinue
-        }
-        # The writer reads $HOME, which the environment does not set on every
-        # host: prove the module sees the scratch home before it writes anything.
-        if ((& (Get-Module AutoOS.Install) { $HOME }) -ne $scratch) { Skip 'HOME cannot be redirected for the installer module'; return }
-        Initialize-AutoOSInstaller -DryRun $false -RepoRoot $Root
-
-        $out1 = & $runLogged
-        $sha1 = (Get-FileHash -LiteralPath $settingsFile -Algorithm SHA256).Hash
-        $backups1 = @(Get-ChildItem -LiteralPath $ohDir -Filter 'settings.json.autoos-backup-*')
-        $all1 = @(Get-ChildItem -LiteralPath $ohDir -Recurse -Filter '*.autoos-backup-*').Count
-        if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($settingsFile)) -ceq $seedB64) { throw 'the first run left settings.json unchanged' }
-        if ($backups1.Count -ne 1) { throw "settings.json backups after run 1 = $($backups1.Count) (want 1)" }
-        if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($backups1[0].FullName)) -cne $seedB64) { throw 'the backup is not the original file, byte for byte (a BOM or a non-ASCII byte was lost)' }
-        $written = Get-Content -LiteralPath $settingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ($written.theme -cne $theme -or $null -eq $written.agent_settings.mcp_config.PSObject.Properties['mine']) { throw 'run 1 dropped a key of the existing file' }
-        if ($null -eq $written.agent_settings.mcp_config.PSObject.Properties['serena']) { throw 'run 1 did not write the MCP servers' }
-
-        # Backup names carry whole seconds: without this pause a wrongly repeated
-        # backup would overwrite the first one and the count could not tell.
-        Start-Sleep -Milliseconds 1200
-        $out2 = & $runLogged
-        $sha2 = (Get-FileHash -LiteralPath $settingsFile -Algorithm SHA256).Hash
-        $backups2 = @(Get-ChildItem -LiteralPath $ohDir -Filter 'settings.json.autoos-backup-*')
-        $all2 = @(Get-ChildItem -LiteralPath $ohDir -Recurse -Filter '*.autoos-backup-*').Count
-        if ($backups2.Count -ne $backups1.Count) { throw "settings.json backups after run 2 = $($backups2.Count), after run 1 = $($backups1.Count) (an unchanged run must not back up again)" }
-        if ($all2 -ne $all1) { throw "backups under ~/.openhands after run 2 = $all2, after run 1 = $all1" }
-        if ($sha2 -ne $sha1) { throw 'run 2 rewrote settings.json (SHA256 differs from run 1)' }
-        # The generator also prints 'skipped' for settings.json: name the writer's own lines.
-        if ($out1 -notmatch 'openhands settings: updated') { throw "run 1 did not report the settings.json update: [$out1]" }
-        if ($out2 -notmatch 'openhands settings: skipped') { throw "run 2 did not report skipped: [$out2]" }
-    } finally {
-        Set-Variable -Name HOME -Value $savedHome -Force -Scope Global
-        foreach ($n in $envNames) { [Environment]::SetEnvironmentVariable($n, $savedEnv[$n]) }
-        Remove-TestDirLinks -Directory (Join-Path $ohDir 'skills')
-        Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
-    }
-    Pass
-}
-
-# --- OpenHands skills mirror and settings reader (Windows twin of the Linux `openhands:` tests) ---
-Describe-Group 'openhands skills'
-
-function New-TestDirLink {
-    # A directory junction on Windows (what the writer makes), a symlink elsewhere
-    # (the suite also runs under pwsh on Linux, where a junction cannot be made).
-    param([string]$Path, [string]$Target)
-    $type = 'SymbolicLink'
-    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { $type = 'Junction' }
-    $null = New-Item -ItemType $type -Path $Path -Target $Target
-}
-
-function New-TestDanglingLink {
-    # A link whose target is gone: link to a real directory, then remove it.
-    param([string]$Path, [string]$Target)
-    $null = New-Item -ItemType Directory -Path $Target -Force
-    New-TestDirLink -Path $Path -Target $Target
-    Remove-Item -LiteralPath $Target -Force
-}
+# --- skill-link helpers shared by the skill-link tests ---
 
 function New-TestSkillRepo {
     # A scratch repo with two skills (alpha, beta) and one directory without a
@@ -6262,341 +5807,6 @@ function Get-TestLinkTarget {
     if (-not $t) { return '' }
     if (-not [IO.Path]::IsPathRooted($t)) { $t = Join-Path (Split-Path -Parent $Path) $t }
     [IO.Path]::GetFullPath($t).TrimEnd('\', '/')
-}
-
-function Get-RepoSkillName {
-    # The skills of THIS repo: direct children of .agents/skills that hold a SKILL.md.
-    @(Get-ChildItem -LiteralPath (Join-Path $Root '.agents\skills') -Directory |
-        Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'SKILL.md') -PathType Leaf } |
-        Sort-Object Name | ForEach-Object { $_.Name })
-}
-
-function Invoke-WithOpenHandsScratch {
-    # Runs -Body against the real Set-AutoOSOpenHandsConfig, its real embedded
-    # setup script and agent generator, in a scratch home (see the backup-once
-    # test above for why each variable is pinned). Body gets one argument: an
-    # object with Scratch, OhDir, Settings, Skills and Run (a scriptblock that
-    # runs the writer once and returns what it logged). Unlike that test the
-    # `skills` directory is NOT created up front: the writer makes it. Returns
-    # $false after calling Skip when this host cannot run the writer hermetically.
-    param([Parameter(Mandatory)][scriptblock]$Body)
-    $pyCmd = @(Get-Command python, py -ErrorAction SilentlyContinue)
-    $py3 = $null
-    if ($pyCmd.Count -eq 0) {
-        if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { $py3 = Get-Command python3 -ErrorAction SilentlyContinue }
-        if (-not $py3) { Skip 'no python on PATH'; return $false }
-    }
-    $docs = [Environment]::GetFolderPath('MyDocuments')
-    if ($docs) {
-        foreach ($rel in @('PowerShell\Microsoft.PowerShell_profile.ps1', 'PowerShell\profile.ps1', 'WindowsPowerShell\Microsoft.PowerShell_profile.ps1', 'WindowsPowerShell\profile.ps1')) {
-            if (Test-Path -LiteralPath (Join-Path $docs $rel)) { Skip 'a real PowerShell profile exists and the writer would edit it'; return $false }
-        }
-    }
-    $envNames = @('USERPROFILE', 'HOME', 'LOCALAPPDATA', 'PATH', 'OLLAMA_BASE_URL', 'AUTOOS_OMNIROUTE_KEY', 'OPENROUTER_API_KEY', 'LITELLM_MASTER_KEY',
-                  'AUTOOS_LITELLM_API_KEY', 'META_API_KEY', 'MUSE_API_KEY', 'DEEPSEEK_API_KEY', 'CONTEXT7_API_KEY', 'OMNIGRAPH_TOKEN')
-    $savedEnv = @{}
-    foreach ($n in $envNames) { $savedEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
-    $savedHome = $HOME
-    $scratch = Join-Path ([IO.Path]::GetTempPath()) "autoos-ohskills-$([Guid]::NewGuid().ToString('N'))"
-    $bin = Join-Path $scratch 'bin'
-    $ohDir = Join-Path $scratch '.openhands'
-    $runLogged = {
-        $log = Join-Path ([IO.Path]::GetTempPath()) "autoos-ohskills-$([Guid]::NewGuid().ToString('N')).log"
-        try {
-            Initialize-AutoOSLog -Path $log
-            $null = Set-AutoOSOpenHandsConfig
-            Get-Content -LiteralPath $log -Raw -Encoding utf8
-        } finally {
-            Initialize-AutoOSLog -Path (Join-Path ([IO.Path]::GetTempPath()) 'autoos-unused.log')
-            Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
-        }
-    }
-    $ctx = [pscustomobject]@{
-        Scratch  = $scratch
-        OhDir    = $ohDir
-        Settings = (Join-Path $ohDir 'settings.json')
-        Skills   = (Join-Path $ohDir 'skills')
-        Run      = $runLogged
-    }
-    try {
-        # Documents: on Linux .NET only resolves the Documents folder when it exists.
-        $null = New-Item -ItemType Directory -Path $bin, (Join-Path $scratch 'Documents') -Force
-        if ($py3) {
-            $fake = Join-Path $bin 'python'
-            [IO.File]::WriteAllText($fake, "#!/bin/sh`nexec '$($py3.Source)' `"`$@`"`n")
-            & chmod +x $fake
-        }
-        Set-Variable -Name HOME -Value $scratch -Force -Scope Global
-        $env:USERPROFILE = $scratch; $env:HOME = $scratch; $env:LOCALAPPDATA = $scratch
-        $env:PATH = "$bin$([IO.Path]::PathSeparator)$($savedEnv['PATH'])"
-        $env:OLLAMA_BASE_URL = 'http://127.0.0.1:11434/v1'
-        $env:AUTOOS_OMNIROUTE_KEY = 'test-omni-key'; $env:OPENROUTER_API_KEY = 'test-or-key'; $env:LITELLM_MASTER_KEY = 'test-lit-key'
-        foreach ($n in @('AUTOOS_LITELLM_API_KEY', 'META_API_KEY', 'MUSE_API_KEY', 'DEEPSEEK_API_KEY', 'CONTEXT7_API_KEY', 'OMNIGRAPH_TOKEN')) {
-            Remove-Item "env:$n" -ErrorAction SilentlyContinue
-        }
-        if ((& (Get-Module AutoOS.Install) { $HOME }) -ne $scratch) { Skip 'HOME cannot be redirected for the installer module'; return $false }
-        Initialize-AutoOSInstaller -DryRun $false -RepoRoot $Root
-        $null = & $Body $ctx
-        return $true
-    } finally {
-        Set-Variable -Name HOME -Value $savedHome -Force -Scope Global
-        foreach ($n in $envNames) { [Environment]::SetEnvironmentVariable($n, $savedEnv[$n]) }
-        Remove-TestDirLinks -Directory (Join-Path $ohDir 'skills')
-        Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
-    }
-}
-
-Test-Case 'openhands skills: Set-AutoOSOpenHandsConfig links every repo skill into ~/.openhands/skills' {
-    $ran = Invoke-WithOpenHandsScratch -Body {
-        param($ctx)
-        $expected = @(Get-RepoSkillName)
-        if ($expected.Count -eq 0) { throw 'this repo has no skills under .agents/skills' }
-        # A symlink needs administrator rights on Windows (a CI runner has them, a
-        # user often does not), so there the link must be a Junction, not just "a link".
-        $onWindows = ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
-        $out = & $ctx.Run
-        $dest = Get-Item -LiteralPath $ctx.Skills -Force -ErrorAction SilentlyContinue
-        if (-not $dest) { throw "$($ctx.Skills) was not created" }
-        if ($dest.LinkType) { throw "$($ctx.Skills) is a $($dest.LinkType), not a real directory" }
-        foreach ($name in $expected) {
-            $link = Join-Path $ctx.Skills $name
-            $item = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
-            if (-not $item) { throw "skill '$name' was not linked" }
-            if (@('Junction', 'SymbolicLink') -notcontains [string]$item.LinkType) { throw "skill '$name' is not a junction (LinkType: [$($item.LinkType)])" }
-            if ($onWindows -and [string]$item.LinkType -cne 'Junction') { throw "skill '$name' is a $($item.LinkType), not a Junction (a symlink needs administrator rights, so the writer must make a junction on Windows)" }
-            $want = [IO.Path]::GetFullPath((Join-Path $Root ".agents\skills\$name")).TrimEnd('\', '/')
-            $got = Get-TestLinkTarget -Path $link
-            if ($got -ne $want) { throw "skill '$name' points at [$got], want [$want]" }
-            if (-not (Test-Path -LiteralPath (Join-Path $link 'SKILL.md'))) { throw "skill '$name' does not resolve through its link" }
-            if ($out -notmatch "(?m)^\[[\d:]+\] OK\s+linked $([regex]::Escape($name)) ") { throw "no 'linked $name' line in the log" }
-        }
-        $extra = @(Get-ChildItem -LiteralPath $ctx.Skills -Force | Where-Object { $expected -notcontains $_.Name })
-        if ($extra.Count -gt 0) { throw "entries that are not repo skills: $(($extra | ForEach-Object { $_.Name }) -join ', ')" }
-    }
-    if (-not $ran) { return }
-    Pass
-}
-
-Test-Case 'openhands skills: a second run is skipped and adds no linked line' {
-    $ran = Invoke-WithOpenHandsScratch -Body {
-        param($ctx)
-        $null = & $ctx.Run
-        $names = @(Get-RepoSkillName)
-        $mtime1 = [IO.Directory]::GetLastWriteTimeUtc($ctx.Skills).Ticks
-        $targets1 = ($names | ForEach-Object { Get-TestLinkTarget -Path (Join-Path $ctx.Skills $_) }) -join '|'
-        $out2 = & $ctx.Run
-        $mtime2 = [IO.Directory]::GetLastWriteTimeUtc($ctx.Skills).Ticks
-        $targets2 = ($names | ForEach-Object { Get-TestLinkTarget -Path (Join-Path $ctx.Skills $_) }) -join '|'
-        if ($out2 -match '(?m)^\[[\d:]+\] \S+\s+(linked|repointed) [a-z]') { throw "the second run logged a linked/repointed line: [$out2]" }
-        if ($out2 -notmatch 'skipped \d+ skill link') { throw "the second run never says skipped: [$out2]" }
-        if ($mtime1 -ne $mtime2) { throw 'the skills directory changed on the second run' }
-        if ($targets1 -ne $targets2) { throw "a link changed on the second run: [$targets1] -> [$targets2]" }
-    }
-    if (-not $ran) { return }
-    Pass
-}
-
-Test-Case "openhands skills: a user's own skill directory and foreign link are kept" {
-    $ran = Invoke-WithOpenHandsScratch -Body {
-        param($ctx)
-        $names = @(Get-RepoSkillName)
-        if ($names.Count -lt 2) { throw 'this test needs two repo skills' }
-        $own = $names[0]; $foreign = $names[1]
-        $null = New-Item -ItemType Directory -Path (Join-Path $ctx.Skills $own), (Join-Path $ctx.Skills 'mine'), (Join-Path $ctx.Scratch 'theirs') -Force
-        [IO.File]::WriteAllText((Join-Path $ctx.Skills "$own\SKILL.md"), 'my own copy')
-        [IO.File]::WriteAllText((Join-Path $ctx.Skills 'mine\SKILL.md'), 'my own skill')
-        New-TestDirLink -Path (Join-Path $ctx.Skills $foreign) -Target (Join-Path $ctx.Scratch 'theirs')
-        $foreignBefore = Get-TestLinkTarget -Path (Join-Path $ctx.Skills $foreign)
-        $null = & $ctx.Run
-        if ((Get-Item -LiteralPath (Join-Path $ctx.Skills $own) -Force).LinkType) { throw "the user's own '$own' directory was replaced by a link" }
-        if ([IO.File]::ReadAllText((Join-Path $ctx.Skills "$own\SKILL.md")) -ne 'my own copy') { throw "the user's own '$own' skill changed" }
-        if ([IO.File]::ReadAllText((Join-Path $ctx.Skills 'mine\SKILL.md')) -ne 'my own skill') { throw "the user's own 'mine' skill changed" }
-        if ((Get-TestLinkTarget -Path (Join-Path $ctx.Skills $foreign)) -ne $foreignBefore) { throw "a foreign link named '$foreign' was rewritten" }
-        foreach ($name in @($names | Where-Object { $_ -ne $own -and $_ -ne $foreign })) {
-            $item = Get-Item -LiteralPath (Join-Path $ctx.Skills $name) -Force -ErrorAction SilentlyContinue
-            if (-not $item -or -not $item.LinkType) { throw "repo skill '$name' was not linked beside the user's own" }
-        }
-    }
-    if (-not $ran) { return }
-    Pass
-}
-
-Test-Case 'openhands skills: a dangling link into the repo is repaired and a foreign one is left alone' {
-    Initialize-AutoOSInstaller -DryRun $false -RepoRoot $Root
-    $scratch = Join-Path ([IO.Path]::GetTempPath()) "autoos-ohskills-$([Guid]::NewGuid().ToString('N'))"
-    $repo = Join-Path $scratch 'repo'
-    $dest = Join-Path $scratch 'dest'
-    try {
-        New-TestSkillRepo -Repo $repo
-        $null = New-Item -ItemType Directory -Path $dest -Force
-        # Ours: the exact shape Sync-AutoOSSkillDirs creates (<checkout>\.agents\skills\<name>)
-        # into a checkout that has since moved or been renamed, so it dangles.
-        New-TestDanglingLink -Path (Join-Path $dest 'alpha') -Target (Join-Path $scratch 'moved-checkout\.agents\skills\alpha')
-        New-TestDanglingLink -Path (Join-Path $dest 'beta') -Target (Join-Path $scratch 'elsewhere\beta')
-        $foreignBefore = Get-TestLinkTarget -Path (Join-Path $dest 'beta')
-        $log = Invoke-LoggedSkillSync -Source (Join-Path $repo '.agents\skills') -Destination $dest
-        $want = [IO.Path]::GetFullPath((Join-Path $repo '.agents\skills\alpha')).TrimEnd('\', '/')
-        $got = Get-TestLinkTarget -Path (Join-Path $dest 'alpha')
-        if ($got -ne $want) { throw "alpha still points at [$got], want [$want]" }
-        if (-not (Test-Path -LiteralPath (Join-Path $dest 'alpha\SKILL.md'))) { throw 'alpha does not resolve after the repair' }
-        if ((Get-TestLinkTarget -Path (Join-Path $dest 'beta')) -ne $foreignBefore) { throw 'a foreign dangling link was rewritten' }
-        if ($log -notmatch 'repointed alpha') { throw "no 'repointed alpha' line: [$log]" }
-    } finally {
-        Remove-TestDirLinks -Directory $dest
-        Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
-    }
-    Pass
-}
-
-# Only a link this function made is ours (AGENTS.md hard rule 4): it dangles AND
-# has the exact shape ...\.agents\skills\<name> for the same skill. A live link,
-# or a dangling one of another shape, is the user's and stays as it is - even
-# when it points inside the repo's own .agents directory. (Here a symlink stands
-# in for the junction off Windows; the junction itself is only exercised by
-# Windows CI.)
-Test-Case 'openhands skills: a live link of your own into .agents\custom is kept' {
-    Initialize-AutoOSInstaller -DryRun $false -RepoRoot $Root
-    $scratch = Join-Path ([IO.Path]::GetTempPath()) "autoos-ohskills-$([Guid]::NewGuid().ToString('N'))"
-    $repo = Join-Path $scratch 'repo'
-    $dest = Join-Path $scratch 'dest'
-    try {
-        New-TestSkillRepo -Repo $repo
-        $custom = Join-Path $repo '.agents\custom\alpha'
-        $null = New-Item -ItemType Directory -Path $custom, $dest -Force
-        [IO.File]::WriteAllText((Join-Path $custom 'SKILL.md'), 'my own alpha')
-        New-TestDirLink -Path (Join-Path $dest 'alpha') -Target $custom      # live, inside the repo's .agents, not our shape
-        $before = Get-TestLinkTarget -Path (Join-Path $dest 'alpha')
-        $log = Invoke-LoggedSkillSync -Source (Join-Path $repo '.agents\skills') -Destination $dest
-        $got = Get-TestLinkTarget -Path (Join-Path $dest 'alpha')
-        if ($got -ne $before) { throw "the user's live link now points at [$got], was [$before]" }
-        if ([IO.File]::ReadAllText((Join-Path $dest 'alpha\SKILL.md')) -ne 'my own alpha') { throw "alpha no longer resolves to the user's own skill" }
-        if ($log -match 'repointed') { throw "the live link was reported as repointed: [$log]" }
-        if ($log -notmatch ('kept ' + [regex]::Escape((Join-Path $dest 'alpha')))) { throw "no 'kept ...alpha' line, the user is not told it was left alone: [$log]" }
-        $wantBeta = [IO.Path]::GetFullPath((Join-Path $repo '.agents\skills\beta')).TrimEnd('\', '/')
-        if ((Get-TestLinkTarget -Path (Join-Path $dest 'beta')) -ne $wantBeta) { throw "beta was not linked next to the user's link" }
-    } finally {
-        Remove-TestDirLinks -Directory $dest
-        Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
-    }
-    Pass
-}
-
-Test-Case "openhands skills: a live link into another checkout's skills is kept" {
-    Initialize-AutoOSInstaller -DryRun $false -RepoRoot $Root
-    $scratch = Join-Path ([IO.Path]::GetTempPath()) "autoos-ohskills-$([Guid]::NewGuid().ToString('N'))"
-    $repo = Join-Path $scratch 'repo'
-    $dest = Join-Path $scratch 'dest'
-    try {
-        New-TestSkillRepo -Repo $repo
-        $null = New-Item -ItemType Directory -Path $dest -Force
-        # Another checkout with the same skills layout. One sits beside this repo,
-        # one is nested under this repo's own .agents directory (a worktree kept
-        # there): both are live and both have the shape we would create.
-        New-TestSkillRepo -Repo (Join-Path $scratch 'other')
-        New-TestSkillRepo -Repo (Join-Path $repo '.agents\nested')
-        New-TestDirLink -Path (Join-Path $dest 'alpha') -Target (Join-Path $repo '.agents\nested\.agents\skills\alpha')
-        New-TestDirLink -Path (Join-Path $dest 'beta') -Target (Join-Path $scratch 'other\.agents\skills\beta')
-        $alphaBefore = Get-TestLinkTarget -Path (Join-Path $dest 'alpha')
-        $betaBefore = Get-TestLinkTarget -Path (Join-Path $dest 'beta')
-        $log = Invoke-LoggedSkillSync -Source (Join-Path $repo '.agents\skills') -Destination $dest
-        $alphaNow = Get-TestLinkTarget -Path (Join-Path $dest 'alpha')
-        $betaNow = Get-TestLinkTarget -Path (Join-Path $dest 'beta')
-        if ($alphaNow -ne $alphaBefore) { throw "the link into the nested checkout now points at [$alphaNow], was [$alphaBefore]" }
-        if ($betaNow -ne $betaBefore) { throw "the link into the other checkout now points at [$betaNow], was [$betaBefore]" }
-        if ($log -match 'repointed') { throw "a live link was reported as repointed: [$log]" }
-    } finally {
-        Remove-TestDirLinks -Directory $dest
-        Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
-    }
-    Pass
-}
-
-Test-Case 'openhands skills: a dangling link of another shape is kept' {
-    Initialize-AutoOSInstaller -DryRun $false -RepoRoot $Root
-    $scratch = Join-Path ([IO.Path]::GetTempPath()) "autoos-ohskills-$([Guid]::NewGuid().ToString('N'))"
-    $repo = Join-Path $scratch 'repo'
-    $dest = Join-Path $scratch 'dest'
-    try {
-        New-TestSkillRepo -Repo $repo
-        $null = New-Item -ItemType Directory -Path $dest -Force
-        New-TestDanglingLink -Path (Join-Path $dest 'alpha') -Target (Join-Path $scratch 'nowhere\other\alpha')          # dangling, outside the repo
-        New-TestDanglingLink -Path (Join-Path $dest 'beta') -Target (Join-Path $repo '.agents\skills\beta-renamed')     # dangling, inside the repo, not the shape of beta
-        $alphaBefore = Get-TestLinkTarget -Path (Join-Path $dest 'alpha')
-        $betaBefore = Get-TestLinkTarget -Path (Join-Path $dest 'beta')
-        $log = Invoke-LoggedSkillSync -Source (Join-Path $repo '.agents\skills') -Destination $dest
-        $alphaNow = Get-TestLinkTarget -Path (Join-Path $dest 'alpha')
-        $betaNow = Get-TestLinkTarget -Path (Join-Path $dest 'beta')
-        if ($alphaNow -ne $alphaBefore) { throw "the dangling link outside the repo now points at [$alphaNow], was [$alphaBefore]" }
-        if ($betaNow -ne $betaBefore) { throw "the dangling link of another shape now points at [$betaNow], was [$betaBefore]" }
-        if ($log -match 'repointed') { throw "a link of another shape was reported as repointed: [$log]" }
-    } finally {
-        Remove-TestDirLinks -Directory $dest
-        Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
-    }
-    Pass
-}
-
-Test-Case 'openhands skills: Sync-AutoOSSkillDirs owns a link by its shape, not by a prefix, and unlinks without recursing' {
-    # Static twin of the three tests above, for the parts a Linux run cannot
-    # exercise (a junction is only made on Windows): no repo-prefix ownership test,
-    # the exact .agents/skills/<name> shape, and a deletion that stays on the link.
-    $body = (Get-Command Sync-AutoOSSkillDirs).Definition
-    if ($body -match 'ownRoot|StartsWith') { throw 'Sync-AutoOSSkillDirs still decides ownership by a path prefix' }
-    if ($body -notmatch [regex]::Escape('.agents/skills/')) { throw 'Sync-AutoOSSkillDirs does not test the .agents/skills/<name> shape' }
-    if ($body -notmatch 'Test-Path -LiteralPath \$have') { throw 'Sync-AutoOSSkillDirs does not require the old target to be gone before repointing' }
-    if ($body -notmatch '\$item\.Delete\(\)') { throw 'the reparse-point-safe junction deletion is gone' }
-    if ($body -match 'Remove-Item') { throw 'Remove-Item on a junction can follow it into the target' }
-    Pass
-}
-
-Test-Case 'openhands skills: an existing whole-dir link is not written through' {
-    Initialize-AutoOSInstaller -DryRun $false -RepoRoot $Root
-    $scratch = Join-Path ([IO.Path]::GetTempPath()) "autoos-ohskills-$([Guid]::NewGuid().ToString('N'))"
-    $repo = Join-Path $scratch 'repo'
-    $clone = Join-Path $scratch 'clone-skills'
-    $dest = Join-Path $scratch 'dest'
-    try {
-        New-TestSkillRepo -Repo $repo
-        $null = New-Item -ItemType Directory -Path $clone -Force
-        New-TestDirLink -Path $dest -Target $clone            # the old whole-directory layout
-        $repoBefore = (Get-ChildItem -LiteralPath (Join-Path $repo '.agents\skills') -Force | ForEach-Object { $_.Name }) -join ','
-        $log = Invoke-LoggedSkillSync -Source (Join-Path $repo '.agents\skills') -Destination $dest
-        if (-not (Get-Item -LiteralPath $dest -Force).LinkType) { throw 'the whole-dir link was replaced' }
-        if ((Get-TestLinkTarget -Path $dest) -ne [IO.Path]::GetFullPath($clone).TrimEnd('\', '/')) { throw 'the whole-dir link was repointed' }
-        $inClone = @(Get-ChildItem -LiteralPath $clone -Force)
-        if ($inClone.Count -gt 0) { throw "links were written through it into the clone: $(($inClone | ForEach-Object { $_.Name }) -join ', ')" }
-        $repoAfter = (Get-ChildItem -LiteralPath (Join-Path $repo '.agents\skills') -Force | ForEach-Object { $_.Name }) -join ','
-        if ($repoAfter -ne $repoBefore) { throw "the repo's skills directory changed: [$repoBefore] -> [$repoAfter]" }
-        $hints = [regex]::Matches($log, 'rmdir').Count
-        if ($hints -ne 1) { throw "expected one warning naming the rmdir command, got $hints in [$log]" }
-    } finally {
-        $d = Get-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
-        if ($d -and $d.LinkType) { try { $d.Delete() } catch { Write-Host "      could not unlink ${dest}: $($_.Exception.Message)" } }
-        Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
-    }
-    Pass
-}
-
-Test-Case 'openhands skills: a dry run links nothing' {
-    $scratch = Join-Path ([IO.Path]::GetTempPath()) "autoos-ohskills-$([Guid]::NewGuid().ToString('N'))"
-    $repo = Join-Path $scratch 'repo'
-    $dest = Join-Path $scratch 'home\.openhands\skills'
-    try {
-        New-TestSkillRepo -Repo $repo
-        Initialize-AutoOSInstaller -DryRun $true -RepoRoot $Root
-        $log = Invoke-LoggedSkillSync -Source (Join-Path $repo '.agents\skills') -Destination $dest
-        if (Test-Path -LiteralPath (Join-Path $scratch 'home')) { throw 'a dry run created the home directory' }
-        if ($log -notmatch 'would link') { throw "no 'would link' line: [$log]" }
-    } finally {
-        Initialize-AutoOSInstaller -DryRun $false -RepoRoot $Root
-        Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
-    }
-    Pass
-}
-
-Test-Case 'openhands skills: the writer no longer runs an unconditional mklink /J' {
-    if ($installSource -match 'mklink') { throw 'lib\windows\AutoOS.Install.psm1 still shells out to mklink (a false "Linked" line on failure)' }
-    Pass
 }
 
 Describe-Group 'agent-skills targets'
@@ -6936,154 +6146,6 @@ Test-Case 'agent-skills targets: a dry run links nothing' {
     Pass
 }
 
-Test-Case "openhands settings: a BOM'd settings.json keeps the user's keys" {
-    $ran = Invoke-WithOpenHandsScratch -Body {
-        param($ctx)
-        $null = New-Item -ItemType Directory -Path $ctx.OhDir -Force
-        $json = '{"custom_user_key": "keep-me", "schema_version": 2}'
-        [IO.File]::WriteAllText($ctx.Settings, $json, (New-Object Text.UTF8Encoding($true)))   # with a BOM
-        $seedBytes = [IO.File]::ReadAllBytes($ctx.Settings)
-        if ($seedBytes.Length -lt 3 -or $seedBytes[0] -ne 239 -or $seedBytes[1] -ne 187 -or $seedBytes[2] -ne 191) { throw 'the seed must start with a BOM, or the rewrite has none to drop' }
-        $null = & $ctx.Run
-        $written = Get-Content -LiteralPath $ctx.Settings -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ($null -eq $written.PSObject.Properties['custom_user_key'] -or $written.custom_user_key -ne 'keep-me') { throw "the user's key was lost from a BOM'd settings.json" }
-        if ($null -eq $written.PSObject.Properties['agent_settings']) { throw 'the writer did not merge its own settings' }
-        # "Written back plain" (the embedded script) and the agent generator both write
-        # UTF-8 without a BOM: the rewritten file must not start with EF BB BF.
-        $rewritten = [IO.File]::ReadAllBytes($ctx.Settings)
-        if ($rewritten.Length -ge 3 -and $rewritten[0] -eq 239 -and $rewritten[1] -eq 187 -and $rewritten[2] -eq 191) { throw "the rewritten settings.json still starts with the BOM (239,187,191): the user's BOM'd file was not written back plain" }
-
-        # The agent generator rewrites this file as well (it adds enable_sub_agents),
-        # so the check above cannot say which writer dropped the BOM. With
-        # enable_sub_agents already set the generator has nothing to change, and only
-        # the embedded settings script rewrites the file.
-        $json2 = '{"custom_user_key": "keep-me-too", "schema_version": 2, "agent_settings": {"enable_sub_agents": true}}'
-        [IO.File]::WriteAllText($ctx.Settings, $json2, (New-Object Text.UTF8Encoding($true)))   # with a BOM
-        $null = & $ctx.Run
-        $written2 = Get-Content -LiteralPath $ctx.Settings -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ($null -eq $written2.PSObject.Properties['custom_user_key'] -or $written2.custom_user_key -ne 'keep-me-too') { throw "the user's key was lost from a BOM'd settings.json that the generator leaves alone" }
-        if ($null -eq $written2.agent_settings.PSObject.Properties['llm']) { throw 'the settings script did not rewrite the file, so the BOM check below proves nothing' }
-        $rewritten2 = [IO.File]::ReadAllBytes($ctx.Settings)
-        if ($rewritten2.Length -ge 3 -and $rewritten2[0] -eq 239 -and $rewritten2[1] -eq 187 -and $rewritten2[2] -eq 191) { throw "the settings script kept the BOM (239,187,191) when it rewrote a BOM'd settings.json" }
-    }
-    if (-not $ran) { return }
-    Pass
-}
-
-Test-Case 'openhands settings: the user original survives the writer and the agent generator in one second' {
-    $ran = Invoke-WithOpenHandsScratch -Body {
-        param($ctx)
-        # No enable_sub_agents: the agent generator that runs after the embedded
-        # script therefore rewrites settings.json too, and backs it up too.
-        # The original has a BOM and a non-ASCII value, so a backup that lost either
-        # differs in bytes although it reads as the same text.
-        $null = New-Item -ItemType Directory -Path $ctx.OhDir -Force
-        $seed = '{"custom_user_key": "keep-me-@V@", "schema_version": 2}'.Replace('@V@', "$([char]0x00E9)$([char]0x2603)")
-        [IO.File]::WriteAllText($ctx.Settings, $seed, (New-Object Text.UTF8Encoding($true)))   # with a BOM
-        $seedB64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($ctx.Settings))
-        $null = & $ctx.Run
-        $backups = @(Get-ChildItem -LiteralPath $ctx.OhDir -Filter 'settings.json.autoos-backup-*')
-        $holdsOriginal = @($backups | Where-Object { [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)) -ceq $seedB64 })
-        if ($holdsOriginal.Count -eq 0) { throw "none of the $($backups.Count) backup(s) holds the user's original file byte for byte (an earlier backup was overwritten, or a BOM / non-ASCII byte was lost)" }
-    }
-    if (-not $ran) { return }
-    Pass
-}
-
-# The closing line must say what happened. "written" only when a file was
-# written; a run that changed nothing says it is up to date; a run whose script
-# failed (or that had no python) says so and prints neither.
-Test-Case 'openhands settings: the final line says written only when something was written' {
-    $ran = Invoke-WithOpenHandsScratch -Body {
-        param($ctx)
-        # Every file under ~/.openhands as name=SHA-256, sorted. The skills directory
-        # holds links into the repo (not files of this tree) and is left out.
-        $snapshot = {
-            $skillsPrefix = $ctx.Skills + [IO.Path]::DirectorySeparatorChar
-            $lines = @()
-            foreach ($f in @(Get-ChildItem -LiteralPath $ctx.OhDir -Recurse -File -Force -ErrorAction SilentlyContinue)) {
-                if ($f.FullName.StartsWith($skillsPrefix, [StringComparison]::Ordinal)) { continue }
-                $lines += ($f.FullName.Substring($ctx.OhDir.Length) + '=' + (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash)
-            }
-            @($lines | Sort-Object)
-        }
-        $out1 = & $ctx.Run
-        $before = @(& $snapshot)
-        if (@($before | Where-Object { $_ -like '*settings.json=*' }).Count -ne 1 -or $before.Count -lt 5) { throw "the snapshot of the first run's files is too thin to prove anything: [$($before -join '; ')]" }
-        $out2 = & $ctx.Run
-        $after = @(& $snapshot)
-        if ($out1 -notmatch 'OpenHands configuration and profiles written to') { throw "the first run never says written: [$out1]" }
-        if ($out1 -match 'already up to date') { throw "the first run also says it is up to date: [$out1]" }
-        if ($out2 -notmatch 'openhands settings: skipped') { throw "the second run did not skip the settings writer, so this test proves nothing: [$out2]" }
-        if ($out2 -match 'OpenHands configuration and profiles written to') { throw "the second run still says written although nothing changed: [$out2]" }
-        if ($out2 -notmatch 'OpenHands configuration already up to date') { throw "the second run does not say it is up to date: [$out2]" }
-        # The log lines are only what the writers say; the files are what they did.
-        $changed = @(Compare-Object -ReferenceObject $before -DifferenceObject $after | ForEach-Object { $_.InputObject.Substring(0, $_.InputObject.LastIndexOf('=')) } | Select-Object -Unique)
-        if ($changed.Count -gt 0) { throw "the second run changed, added or removed $($changed.Count) file(s) under .openhands (a second run must neither rewrite a file nor take a backup), first: $(@($changed | Select-Object -First 4) -join '; ')" }
-    }
-    if (-not $ran) { return }
-    Pass
-}
-
-Test-Case 'openhands settings: a profile file that had to be recreated counts as written' {
-    $ran = Invoke-WithOpenHandsScratch -Body {
-        param($ctx)
-        $null = & $ctx.Run
-        $profile = Join-Path $ctx.OhDir 'profiles\openrouter-free.json'
-        if (-not (Test-Path -LiteralPath $profile)) { throw 'the first run did not write profiles\openrouter-free.json' }
-        Remove-Item -LiteralPath $profile -Force
-        $out = & $ctx.Run
-        if (-not (Test-Path -LiteralPath $profile)) { throw 'the second run did not recreate the profile' }
-        if ($out -notmatch 'OpenHands configuration and profiles written to') { throw "a recreated profile file is not reported as written: [$out]" }
-        if ($out -match 'already up to date') { throw "a run that recreated a file says it is up to date: [$out]" }
-        if ($out -notmatch 'openhands profiles: 1 written') { throw "the writer does not report the one profile it wrote: [$out]" }
-    }
-    if (-not $ran) { return }
-    Pass
-}
-
-Test-Case 'openhands settings: a failing settings script is reported, not called written' {
-    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { Skip 'the stub is a POSIX shell script'; return }
-    $ran = Invoke-WithOpenHandsScratch -Body {
-        param($ctx)
-        $real = @(Get-Command python3, python -All -ErrorAction SilentlyContinue | Where-Object { $_.Source -and -not $_.Source.StartsWith($ctx.Scratch) })
-        if ($real.Count -eq 0) { Skip 'no real python to pass the other calls through to'; return }
-        # First on PATH: fail the embedded settings script (python -c ...), pass
-        # everything else (the agent generator runs a script file) through.
-        $stub = Join-Path $ctx.Scratch 'bin/python'
-        [IO.File]::WriteAllText($stub, "#!/bin/sh`nif [ `"`$1`" = `"-c`" ]; then echo `"stub: the settings script failed`" >&2; exit 1; fi`nexec '$($real[0].Source)' `"`$@`"`n")
-        & chmod +x $stub
-        $null = New-Item -ItemType Directory -Path $ctx.OhDir -Force
-        $seed = '{"custom_user_key": "keep-me", "schema_version": 2}'
-        [IO.File]::WriteAllText($ctx.Settings, $seed)
-        $out = & $ctx.Run
-        if ([IO.File]::ReadAllText($ctx.Settings) -ne $seed) { throw 'settings.json changed although its writer failed' }
-        if (@(Get-ChildItem -LiteralPath $ctx.OhDir -Filter 'settings.json.autoos-backup-*').Count -ne 0) { throw 'a backup was taken for a file that was not written' }
-        if ($out -notmatch 'not written to [^\r\n]*settings\.json') { throw "no warning naming settings.json: [$out]" }
-        if ($out -match 'OpenHands configuration and profiles written to') { throw "the success line was printed after the writer failed: [$out]" }
-        if ($out -match 'already up to date') { throw "the up-to-date line was printed after the writer failed: [$out]" }
-        if ($out -match 'agent-harness openhands:') { throw "the agent generator ran after the writer failed: [$out]" }
-    }
-    if (-not $ran) { return }
-    Pass
-}
-
-Test-Case 'openhands settings: a missing python is reported, not called written' {
-    $ran = Invoke-WithOpenHandsScratch -Body {
-        param($ctx)
-        # Nothing on PATH but an empty directory: no python, no py.
-        Remove-Item -LiteralPath (Join-Path $ctx.Scratch 'bin/python') -Force -ErrorAction SilentlyContinue
-        $env:PATH = Join-Path $ctx.Scratch 'bin'
-        $out = & $ctx.Run
-        if ($out -notmatch 'python was not found') { throw "no warning that python is missing: [$out]" }
-        if ($out -match 'OpenHands configuration and profiles written to') { throw "the success line was printed without python: [$out]" }
-        if ($out -match 'already up to date') { throw "the up-to-date line was printed without python: [$out]" }
-        if (Test-Path -LiteralPath $ctx.Settings) { throw 'settings.json exists although python never ran' }
-    }
-    if (-not $ran) { return }
-    Pass
-}
-
 # --- AI routing stack (omniroute / litellm / opencode) ---
 Describe-Group 'ai routing'
 
@@ -7099,12 +6161,9 @@ Test-Case 'ai routing components exist with the right providers' {
     $lit = Get-AutoOSWinComponent 'litellm'
     $oc = Get-AutoOSWinComponent 'opencode-cli'
     $om = Get-AutoOSWinComponent 'omniroute'
-    $oh = Get-AutoOSWinComponent 'openhands-docker'
-    Assert-True ($null -ne $lit -and $null -ne $oc -and $null -ne $om -and $null -ne $oh) 'missing component'
-    Assert-Equal "$($lit.provider)|$($oc.provider)|$($om.provider)|$($oh.provider)" 'custom|npm|npm|custom'
+    Assert-True ($null -ne $lit -and $null -ne $oc -and $null -ne $om) 'missing component'
+    Assert-Equal "$($lit.provider)|$($oc.provider)|$($om.provider)" 'custom|npm|npm'
     Assert-Equal "$($oc.package)|$($om.package)" '@opencode/cli|omniroute'
-    Assert-Equal $oh.postInstall 'Install-AutoOSOpenHands'
-    Assert-True ($oh.verify -match 'docker\.openhands\.dev') 'openhands verify does not check the current image'
 }
 
 Test-Case 'litellm and omniroute both ride ai-coding' {
@@ -8900,21 +7959,6 @@ Test-Case 'subagent depth config' {
     Assert-Equal $json.experimental.subagent_depth 2
 }
 
-Test-Case 'openhands template routes tiers with no secrets' {
-    $toml = Get-Content (Join-Path $Root 'configuration\openhands\config.toml') -Raw -Encoding utf8
-    # l1-orchestrator-clean is NOT in this list (PROVFIX3 finding 6): its combo
-    # is omitted — a route with no servable leg — so apply prunes it and the
-    # profile would point at a 404. The next assertion pins it staying gone.
-    foreach ($section in @('[llm]', '[llm.l1-orchestrator]', '[llm.l2-worker]', '[llm.l3-driver]', '[llm.l2-worker-clean]', '[llm.l3-driver-clean]', '[llm.t4-rag]', '[llm.litellm-l1-orchestrator]', '[llm.litellm-l2-worker]', '[llm.litellm-l3-driver]', '[llm.draft_editor]', '[agent.CodeActAgent]')) {
-        Assert-True ($toml -match [regex]::Escape($section)) "missing $section"
-    }
-    Assert-True ($toml -notmatch '\[llm\.l1-orchestrator-clean\]') 'a pruned combo still has an OpenHands profile'
-    Assert-True ($toml -match 'host\.docker\.internal:20128') 'not pointed at the gateway'
-    Assert-True ($toml -notmatch 'sk-[A-Za-z0-9]{10,}') 'credential-shaped value committed'
-    Assert-True ($toml -match 'api_key = ""') 'api_key not left empty'
-    Pass
-}
-
 Test-Case 'litellm fallback config is internally consistent' {
     $py = Get-Command python, python3 -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $py) { Skip 'no python on PATH'; return }
@@ -8975,7 +8019,6 @@ Test-Case 'start scripts exist and name the client key' {
     $ps1 = Get-Content (Join-Path $Root 'configuration\start-stack.ps1') -Raw
     $sh = Get-Content (Join-Path $Root 'configuration\start-stack.sh') -Raw
     Assert-True ($ps1 -match 'AUTOOS_OMNIROUTE_KEY' -and $sh -match 'AUTOOS_OMNIROUTE_KEY') 'key wiring missing'
-    Assert-True ($ps1 -match 'openhands' -and $sh -match 'host\.docker\.internal') 'openhands launch missing'
     Assert-True ($ps1 -match 'opencode-serve' -and $sh -match 'opencode-serve') 'phone-fallback launch missing'
     Pass
 }
@@ -8985,56 +8028,6 @@ Test-Case 'start-stack.ps1 parses without syntax errors' {
     $null = [System.Management.Automation.PSParser]::Tokenize(
         (Get-Content (Join-Path $Root 'configuration\start-stack.ps1') -Raw), [ref]$errors)
     Assert-Equal (@($errors)).Count 0
-}
-
-Test-Case 'start-stack.ps1: a settings backup never overwrites an earlier one taken in the same second' {
-    # The launcher is standalone (no module import, so no Copy-AutoOSBackup) and
-    # cannot run here (gateway, docker): pull its backup function out of the AST
-    # and run that in a scratch dir. Its two call sites are pinned by text. The
-    # stamp has whole-second resolution, so the same-second case is forced with
-    # -Stamp, as the module's test does.
-    $script = Join-Path $Root 'configuration\start-stack.ps1'
-    $tokens = $null; $parseErrors = $null
-    $ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$parseErrors)
-    $fn = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'New-FileBackup' }, $true))
-    if ($fn.Count -ne 1) { throw "want exactly one function New-FileBackup in start-stack.ps1, found $($fn.Count)" }
-    . ([scriptblock]::Create($fn[0].Extent.Text))
-
-    $text = Get-Content -LiteralPath $script -Raw
-    if (([regex]::Matches($text, [regex]::Escape('New-FileBackup -Path $ohSettings'))).Count -ne 2) { throw 'both OpenHands settings backups must go through New-FileBackup' }
-    if ($text -match [regex]::Escape('Copy-Item $ohSettings $backup')) { throw 'a settings backup still copies straight to a second-resolution name' }
-
-    $scratch = Join-Path ([IO.Path]::GetTempPath()) "autoos-stackbak-$([Guid]::NewGuid().ToString('N'))"
-    try {
-        $null = New-Item -ItemType Directory -Path $scratch -Force
-        $settings = Join-Path $scratch 'settings.json'
-        $stamp = '20260101-000000'
-        # Three versions of a settings file, judged on bytes: the first has a BOM and
-        # a non-ASCII character, the second only the character, the third neither. A
-        # backup that lost the BOM or a byte would still read as the same text.
-        $withBom = New-Object Text.UTF8Encoding($true)
-        $withoutBom = New-Object Text.UTF8Encoding($false)
-        $texts = @("v0 caf$([char]0x00E9)", "v1 caf$([char]0x00E9) $([char]0x2603)", 'v2')
-        $encodings = @($withBom, $withoutBom, $withoutBom)
-        $wantB64 = @()
-        $made = @()
-        for ($i = 0; $i -lt 3; $i++) {
-            [IO.File]::WriteAllText($settings, $texts[$i], $encodings[$i])
-            $bytes = [IO.File]::ReadAllBytes($settings)
-            if ($i -eq 0 -and ($bytes[0] -ne 239 -or $bytes[1] -ne 187 -or $bytes[2] -ne 191)) { throw 'version 0 must carry a BOM, or the byte compare has nothing to lose' }
-            $wantB64 += [Convert]::ToBase64String($bytes)
-            $made += New-FileBackup -Path $settings -Stamp $stamp
-        }
-        $want = @("settings.json.autoos-backup-$stamp", "settings.json.autoos-backup-$stamp-1", "settings.json.autoos-backup-$stamp-2")
-        if ((@($made | ForEach-Object { Split-Path -Leaf $_ }) -join ',') -cne ($want -join ',')) { throw "backup names: [$(@($made | ForEach-Object { Split-Path -Leaf $_ }) -join ', ')], want [$($want -join ', ')]" }
-        for ($i = 0; $i -lt 3; $i++) {
-            $got = [Convert]::ToBase64String([IO.File]::ReadAllBytes($made[$i]))
-            if ($got -cne $wantB64[$i]) { throw "$($want[$i]) does not hold version $i byte for byte (an earlier backup was overwritten, or a BOM / non-ASCII byte was lost)" }
-        }
-    } finally {
-        Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
-    }
-    Pass
 }
 
 Test-Case 'start-stack.ps1: opencode serve takes its password from api-keys.yml opencode_password' {
@@ -9113,39 +8106,6 @@ Test-Case 'start-stack.ps1: opencode serve takes its password from api-keys.yml 
     Pass
 }
 
-Test-Case 'openhands launch is detached, probed and stale-settings safe' {
-    # -it fails without a TTY and foreground never returns (the old script
-    # printed the URL even when nothing started); schema_version 6 settings
-    # 500 the current image. Both fixed 2026-09-21 - pin the shape here.
-    # 2026-09-23: the guard repairs in place instead of deleting (old shape
-    # moved the whole file aside and lost the user's profiles/keys). It must
-    # target agent_settings.schema_version (top-level stays 2-3 on broken
-    # files too) and strip the agent-canvas `enabled` MCP keys.
-    foreach ($f in @('configuration\start-stack.ps1', 'configuration\start-stack.sh')) {
-        $text = Get-Content (Join-Path $Root $f) -Raw
-        Assert-True ($text -match 'docker run -d ') "$f is not detached"
-        Assert-True ($text -notmatch 'docker run -it') "$f still uses -it"
-        Assert-True ($text -match 'agent_settings.schema_version|agent_settings.*schema_version') "$f checks the wrong schema_version level"
-        Assert-True ($text -match 'autoos-backup') "$f repairs settings without backup"
-        Assert-True ($text -match 'docker logs openhands-app') "$f prints the URL without a probe behind it"
-        # Tier profiles re-project from the spec on every start (never stale).
-        Assert-True ($text -match 'sync-openhands-profiles') "$f never syncs tier profiles"
-        # Repair, not delete: clamping keeps the user's profiles/keys.
-        # Only versions NEWER than the image (> 4) clamp down: older
-        # payloads keep theirs so the image's own migrations still run.
-        Assert-True ($text -match '> 4|-gt 4') "$f clamps at the wrong version"
-        # The agent-canvas `enabled` MCP key 500s the image (extra_forbidden).
-        Assert-True ($text -match 'enabled') "$f does not strip the enabled MCP key"
-        # Repair, not delete, for parseable files: the version-mismatch path
-        # must clamp in place (the only Remove-Item on settings.json is the
-        # unparseable-file fallback, where there is nothing to preserve).
-        Assert-True ($text -match 'schema_version.?\]? ?= 4') "$f does not clamp the version in place"
-        Assert-True (([regex]::Matches($text, 'Remove-Item \$ohSettings|rm -f "\$oh_settings"')).Count -le 1) "$f deletes parseable user settings"
-    }
-    Pass
-}
-
-
 Test-Case 'a missing or malformed catalog/ide-models.json stops the IDE writers with one clear line (ide-models)' {
     # The OpenCode writer reads the model catalog at install time.
     # Missing or malformed, Get-AutoOSIdeModel must throw ONE message naming
@@ -9192,7 +8152,7 @@ Test-Case 'component profiles name real profiles and verify is set' {
 Test-Case 'ai-coding ticks the whole routing stack' {
     $a = @(Get-AutoOSAvailableComponents -Catalog $winCatalog -SystemInfo (New-FakeSystem))
     $ticks = @($a | Where-Object { 'ai-coding' -in $_.Profiles } | ForEach-Object { $_.Id })
-    foreach ($id in @('litellm', 'opencode-cli', 'omniroute', 'openhands-docker')) {
+    foreach ($id in @('litellm', 'opencode-cli', 'omniroute')) {
         Assert-Contains $ticks $id
     }
     Pass
@@ -9323,28 +8283,6 @@ Test-Case 'backup-once: Enable-AutoOSSidekickExtra does not back up again when n
         Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
     }
     Pass
-}
-
-# ── OpenHands self-checks ───────────────────────────────────────────────────
-# Both retired to permanent skips: they asked a live docker daemon and a live HTTP
-# port, so their verdict described whatever the machine was running (AGENTS.md §5).
-Test-Case 'openhands container answers on :3000' {
-    # Retired to a permanent skip: it asks a live docker daemon whether a container
-    # happens to be running and then probes a live HTTP port, so its verdict describes
-    # the machine, not the repository. CI run 36118435700 proved it - two attempts of
-    # the same commit disagreed, and the failing one spent 120 s inside
-    # Wait-AutoOSHttp before reporting. AGENTS.md §5 keeps system state out of the
-    # suite; the manual container proof stays a manual check.
-    Skip 'live container probe is out of scope for the suite'; return
-}
-
-Test-Case 'openhands llm profile points at the gateway' {
-    # Retired to a permanent skip: it asserted live ~/.openhands/settings.json,
-    # which fails on any machine whose OpenHands was configured outside AutoOS
-    # (the installer never overwrites existing keys). Gateway shape is covered
-    # by 'openhands template routes tiers with no secrets' and the embedded
-    # setup-script tests instead.
-    Skip 'live user settings are out of scope for the suite'; return
 }
 
 Test-Case 'litellm installer delegates to pipx when present' {
@@ -9775,20 +8713,20 @@ Test-Case 'secrets: new file inside a git work tree with no .gitignore -> 409' {
 Test-Case 'svc: the Windows server reports the AI services and allowlists actions' {
     # Same payload as serve.py's service_status(): the browser page is shared.
     # The probe is injected, so no port on this machine is touched.
-    $codes = @{ 20128 = 200; 4000 = 0; 4096 = 401; 3000 = 200 }
+    $codes = @{ 20128 = 200; 4000 = 0; 4096 = 401 }
     $status = @(Get-AutoOSServiceStatus -Probe { param($port, $path) $codes[$port] })
     $by = @{}; foreach ($s in $status) { $by[$s.id] = $s }
-    foreach ($id in 'omniroute', 'litellm', 'opencode', 'openhands') {
+    foreach ($id in 'omniroute', 'litellm', 'opencode') {
         Assert-True ($by.ContainsKey($id)) "missing service $id"
     }
-    Assert-True ($by.omniroute.up -and -not $by.litellm.up -and $by.opencode.up -and $by.openhands.up) 'up flags are wrong'
+    Assert-True ($by.omniroute.up -and -not $by.litellm.up -and $by.opencode.up) 'up flags are wrong'
     Assert-True ($by.litellm.bind -eq '127.0.0.1') 'litellm must be loopback'
     Assert-True (@($by.omniroute.actions) -contains 'apply-dry-run') 'no apply dry run'
     $bad = Get-AutoOSServiceActionResult -Body ([pscustomobject]@{ action = 'rm -rf /' }) -ForceDryRun $false
     Assert-True ($bad.Code -eq 400) "unknown action answered $($bad.Code)"
     $dry = Get-AutoOSServiceActionResult -Body ([pscustomobject]@{ action = 'apply-dry-run' }) -ForceDryRun $true
     Assert-True ($dry.Code -eq 202) "dry-run action refused under -DryRun: $($dry.Code)"
-    $live = Get-AutoOSServiceActionResult -Body ([pscustomobject]@{ action = 'start-openhands' }) -ForceDryRun $true
+    $live = Get-AutoOSServiceActionResult -Body ([pscustomobject]@{ action = 'apply' }) -ForceDryRun $true
     Assert-True ($live.Code -eq 409) "live action allowed under -DryRun: $($live.Code)"
 }
 
@@ -9809,7 +8747,7 @@ Test-Case 'opencode.jsonc is valid JSON once comments are stripped' {
 
 Test-Case 'the router declarations do not drift from each other' {
     # tools/audit-router.py --offline compares combos.json against
-    # opencode.jsonc and the OpenHands tier profiles, and
+    # opencode.jsonc and
     # rejects any combo-bypassing direct ref. Live probes are the operator
     # path; CI stays deterministic.
     $py = Get-Command python, python3 -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -9830,9 +8768,8 @@ Test-Case "audit-router's unit tests pass (registry-sourced, task A5c)" {
 Test-Case 'the IDE model lists match catalog/ide-models.json (sync-ide-models --check)' {
     # catalog/ide-models.json is rendered from catalog/ai-registry.json
     # (python3 tools/registry.py render ide --out catalog/ide-models.json),
-    # not the single source. opencode.jsonc and the OpenHands tier spec +
-    # config.toml carry generated copies; --check exits 1 with a diff when
-    # one drifted (fix: edit ai-registry.json, re-render, then python3
+    # not the single source. opencode.jsonc carries a generated copy;
+    # --check exits 1 with a diff when it drifted (fix: edit ai-registry.json, re-render, then python3
     # tools/sync-ide-models.py).
     $py = Get-Command python, python3 -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $py) { Skip 'no python on PATH'; return }
@@ -11264,15 +10201,6 @@ Test-Case 'phone URLs are documented without secrets' {
     }
     Assert-True ($doc -notmatch 'sk-[A-Za-z0-9]{10,}') 'credential-shaped value committed'
     Assert-True ($doc -notmatch '100\.70\.|192\.168\.178\.59') 'machine-local IP committed'
-}
-
-Test-Case 'canvas verdict keeps the current docker path' {
-    $ver = Get-Content (Join-Path $Root 'docs\verification.md') -Raw -Encoding utf8
-    $toml = Get-Content (Join-Path $Root 'configuration\openhands\config.toml') -Raw -Encoding utf8
-    $ps1 = Get-Content (Join-Path $Root 'configuration\start-stack.ps1') -Raw
-    Assert-True ($ver -match 'Agent Canvas') 'no canvas verdict in verification.md'
-    Assert-True ($toml -match 'agent-canvas') 'config.toml must record the canvas decision'
-    Assert-True ($ps1 -match 'docker\.openhands\.dev/openhands/openhands:latest') 'docker path must stay intact'
 }
 
 Test-Case 'omniroute launchers pin the .cmd shim, fail loudly without it, and default chat admission without clobbering' {

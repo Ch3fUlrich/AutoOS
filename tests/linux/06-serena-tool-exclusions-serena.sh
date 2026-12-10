@@ -207,67 +207,6 @@ PY
     then pass; else fail "judge() did not behave as expected (see above)"; fi
 fi
 
-if it "setup_openhands_config pins every MCP server it writes"; then
-    tmp="$(mktemp -d)"
-    out="$(
-        SYS_HOME="$tmp"; AUTOOS_DRY_RUN=0
-        unset META_API_KEY MUSE_API_KEY DEEPSEEK_API_KEY OPENROUTER_API_KEY CONTEXT7_API_KEY
-        curl() { return 6; }
-        setup_openhands_config >/dev/null 2>&1
-        python3 - "$tmp/.openhands" <<'PY'
-import json, sys, os
-m = json.load(open(os.path.join(sys.argv[1], "settings.json"), encoding="utf-8"))["agent_settings"]["mcp_config"]
-# Expected specs come from the harness, the one source of truth for the pins.
-pins = {k: v["package"] for k, v in json.load(open("catalog/agent-harness.json", encoding="utf-8"))["mcp_servers"].items()}
-print(" ".join(k for k, v in pins.items() if v not in m[k]["args"]) or "all-pinned")
-PY
-    )"
-    rm -rf "$tmp"
-    assert_eq "$out" "all-pinned"
-fi
-
-if it "setup_openhands_config hands omnigraph the token from the per-user env file"; then
-    # The agent-server may run in a container or under systemd, neither of
-    # which sees a token exported from an interactive shell rc.
-    tmp="$(mktemp -d)"
-    printf 'OMNIGRAPH_BASE_URL=http://localhost:8080\nOMNIGRAPH_TOKEN=file-token\n' >"$tmp/.autoos-omnigraph.env"
-    out="$(
-        SYS_HOME="$tmp"; AUTOOS_DRY_RUN=0
-        unset META_API_KEY MUSE_API_KEY DEEPSEEK_API_KEY OPENROUTER_API_KEY CONTEXT7_API_KEY OMNIGRAPH_TOKEN
-        curl() { return 6; }
-        setup_openhands_config >/dev/null 2>&1
-        python3 - "$tmp/.openhands" <<'PY'
-import json, sys, os
-e = json.load(open(os.path.join(sys.argv[1], "settings.json"), encoding="utf-8"))["agent_settings"]["mcp_config"]["omnigraph"]["env"]
-print(e.get("OMNIGRAPH_TOKEN"), e.get("OMNIGRAPH_GRAPH_ID"))
-PY
-    )"
-    rm -rf "$tmp"
-    assert_eq "$out" "file-token autoos"
-fi
-
-if it "setup_openhands_config points the omnigraph bridge at the host, not at the container itself"; then
-    # OpenHands runs in a container (compose: extra_hosts host.docker.internal:host-gateway),
-    # so localhost:8080 there is the container and nothing listens on it. The
-    # published omnigraph-server is reached through the host alias, like the
-    # gateway URL the same file already carries (llm.base_url).
-    tmp="$(mktemp -d)"
-    out="$(
-        SYS_HOME="$tmp"; AUTOOS_DRY_RUN=0
-        unset META_API_KEY MUSE_API_KEY DEEPSEEK_API_KEY OPENROUTER_API_KEY CONTEXT7_API_KEY OMNIGRAPH_TOKEN
-        curl() { return 6; }
-        setup_openhands_config >/dev/null 2>&1
-        python3 - "$tmp/.openhands" <<'PY'
-import json, sys, os
-e = json.load(open(os.path.join(sys.argv[1], "settings.json"), encoding="utf-8"))["agent_settings"]["mcp_config"]["omnigraph"]["env"]
-print(e.get("OMNIGRAPH_BASE_URL"))
-PY
-    )"
-    rm -rf "$tmp"
-    assert_eq "$out" "http://host.docker.internal:8080"
-fi
-
-
 # ─── The shared SSE server on :9121 (docker-compose.client.yml) ─────────────
 # D-869 (operator, 2026-10-09): "serena memory should not be used at all".
 # Everything above hides Serena's memory tools on the HOST. The container that

@@ -31,10 +31,8 @@ REGISTRY_PATH = ROOT / "catalog" / "ai-registry.json"
 COMBOS_PATH = ROOT / "configuration" / "omniroute" / "combos.json"
 LITELLM_CONFIG_PATH = ROOT / "configuration" / "litellm" / "config.yaml"
 IDE_MODELS_PATH = ROOT / "catalog" / "ide-models.json"
-TIER_PROFILES_PATH = ROOT / "configuration" / "openhands" / "tier-profiles.json"
 MODELS_DOC_PATH = ROOT / "docs" / "models.md"
 SYNC_ROUTER_TIERS_TOOL = ROOT / "tools" / "sync-router-tiers.py"
-SYNC_OPENHANDS_PROFILES_TOOL = ROOT / "tools" / "sync-openhands-profiles.py"
 CHECK_PROVIDER_REGISTRY_HELPER = ROOT / "tests" / "helpers" / "check-provider-registry.py"
 REGISTRY_TOOL = ROOT / "tools" / "registry.py"
 
@@ -48,16 +46,6 @@ def _load_tool():
 
 
 registry = _load_tool()
-
-
-def _load_sync_openhands_profiles_tool():
-    """Import tools/sync-openhands-profiles.py by path (its name is not a
-    valid module identifier) - the same technique _load_tool() above uses."""
-    spec = importlib.util.spec_from_file_location(
-        "autoos_sync_openhands_profiles", SYNC_OPENHANDS_PROFILES_TOOL)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def load_json(path: Path) -> dict:
@@ -79,10 +67,6 @@ def real_ide_models() -> dict:
 
 def real_litellm_config() -> str:
     return LITELLM_CONFIG_PATH.read_text(encoding="utf-8")
-
-
-def real_tier_profiles() -> dict:
-    return load_json(TIER_PROFILES_PATH)
 
 
 def real_models_doc() -> str:
@@ -690,15 +674,12 @@ class IdeRenderMatchesTodayTests(unittest.TestCase):
         self.assertEqual(set(registry.IDE_MODEL_ORDER), set(real_registry()["routes"]))
 
     def test_a_route_with_no_omniroute_or_litellm_surface_is_out_of_scope(self):
-        # spark-1.3-contributor's surfaces.openhands.direct_profile (mapping doc
-        # section 6) is not an omniroute/litellm surface - render_ide must not
-        # choke on it, and must still render the route from its omniroute
-        # surface. Spark fails closed on the real registry (D657-CHAIN 2026-10-08
+        # Spark fails closed on the real registry (D657-CHAIN 2026-10-08
         # gated its paid meta_api leg under spec SS8 and its zen leg is
         # client-bound, so the route is in combos.json's `omitted` and has no ide
         # entry at all), so exercise the mechanism on a copy with the provider
-        # re-funded and the route gate lifted: the extra surface key is still there
-        # and the route still renders from its omniroute surface.
+        # re-funded and the route gate lifted: the route renders from its
+        # omniroute surface.
         reg = copy.deepcopy(real_registry())
         reg["providers"]["openrouter"]["available"] = True
         self.assertNotIn("spark-1.3-contributor",
@@ -706,7 +687,7 @@ class IdeRenderMatchesTodayTests(unittest.TestCase):
         reg["routes"]["spark-1.3-contributor"].pop("unavailable_legs", None)
         rendered = registry.render_ide(reg)
         by_id = {m["id"]: m for m in rendered["models"]}
-        self.assertEqual(by_id["spark-1.3-contributor"]["surfaces"], {"omniroute": ["opencode", "openhands"]})
+        self.assertEqual(by_id["spark-1.3-contributor"]["surfaces"], {"omniroute": ["opencode"]})
 
 
 class ALeglessRouteIsOfferedThroughNoComboTests(unittest.TestCase):
@@ -989,176 +970,6 @@ class EffortLadderInRenderIdeTests(unittest.TestCase):
         self.assertEqual(aliased, [])
 
 
-class OpenhandsRenderMatchesTodayTests(unittest.TestCase):
-    """Render of the real registry equals today's configuration/openhands/
-    tier-profiles.json semantically (task A4d; docs/plans/2026-09-25-registry-
-    mapping.md section 13 documents the mapping). Like render_ide()'s
-    models[], `tiers[]` order IS semantic here - tier-profiles.json's own
-    $comment: "ORDER IS THE PUSH PRIORITY" - so render_openhands() reproduces
-    it via OPENHANDS_TIER_ORDER rather than treating it as an exception."""
-
-    def test_render_matches_committed_tier_profiles_semantically(self):
-        problems = registry.openhands_diff(registry.render_openhands(real_registry()), real_tier_profiles())
-        self.assertEqual(problems, [])
-
-    def test_render_carries_the_spec_3_2_generated_marker(self):
-        rendered = registry.render_openhands(real_registry())
-        self.assertIn("generated from catalog/ai-registry.json", rendered["$comment"])
-        self.assertIn("do not edit", rendered["$comment"])
-
-    def test_generated_marker_is_new_not_borrowed_from_the_committed_file(self):
-        # tier-profiles.json is written by the render now (2026-10-14).
-        self.assertIn("generated from catalog/ai-registry.json",
-                      json.dumps(real_tier_profiles()["$comment"]))
-
-    def test_render_order_matches_todays_push_priority(self):
-        rendered = registry.render_openhands(real_registry())
-        self.assertEqual([t["id"] for t in rendered["tiers"]],
-                         [t["id"] for t in real_tier_profiles()["tiers"]])
-
-    def test_retired_ids_match_todays_file(self):
-        rendered = registry.render_openhands(real_registry())
-        self.assertEqual(sorted(rendered["retired_ids"]), sorted(real_tier_profiles()["retired_ids"]))
-
-    def test_base_urls_match_todays_file(self):
-        rendered = registry.render_openhands(real_registry())
-        current = real_tier_profiles()
-        self.assertEqual(rendered["gateway_base_url"], current["gateway_base_url"])
-        self.assertEqual(rendered["litellm_base_url"], current["litellm_base_url"])
-
-    def test_direct_profile_tier_carries_its_own_gateway_and_key_surface(self):
-        # Operator 2026-10-14: OpenRouter goes through OmniRoute only, so no
-        # direct openrouter tier is rendered even with the gates lifted.
-        reg = copy.deepcopy(real_registry())
-        reg["routes"]["spark-1.3-contributor"]["unavailable_legs"] = {}
-        rendered = registry.render_openhands(reg)
-        self.assertFalse([t for t in rendered["tiers"]
-                          if t.get("gateway") == "openrouter"])
-
-    def test_or1d_drops_the_direct_profile_tier_with_its_gated_route(self):
-        # The other side of the same rule: OR1d is keyed on the ROUTE, so a route
-        # that declares legs and serves none loses its standalone direct_profile
-        # tier as well - having its own key does not exempt it.
-        ids = {t["id"] for t in registry.render_openhands(real_registry())["tiers"]}
-        self.assertNotIn("openrouter-muse-spark-1.3-contributor", ids)
-
-
-class OpenhandsRenderDeterminismTests(unittest.TestCase):
-    """A second render changes nothing (spec 11: idempotence)."""
-
-    def test_two_in_process_renders_are_byte_for_byte_equal(self):
-        first = registry.render_json(registry.render_openhands(real_registry()))
-        second = registry.render_json(registry.render_openhands(real_registry()))
-        self.assertEqual(first, second)
-
-    def test_cli_two_runs_write_identical_bytes(self):
-        with tempfile.TemporaryDirectory() as d:
-            out1, out2 = Path(d) / "a.json", Path(d) / "b.json"
-            for out in (out1, out2):
-                proc = run_cli("render", "openhands", "--out", str(out))
-                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            self.assertEqual(out1.read_bytes(), out2.read_bytes())
-            self.assertTrue(out1.read_bytes().endswith(b"\n"))
-
-
-class ChangedFieldFailsOpenhandsCheckTests(unittest.TestCase):
-    """--check exits 1 and names the tier when a field differs from
-    configuration/openhands/tier-profiles.json."""
-
-    def test_changed_tokens_exits_one_and_names_the_tier(self):
-        reg = copy.deepcopy(real_registry())
-        reg["routes"]["l3-driver"]["surfaces"]["omniroute"]["openhands_profile"]["max_input_tokens"] = 1
-        path = write_registry(reg)
-        try:
-            proc = run_cli("render", "openhands", "--registry", path, "--check")
-        finally:
-            Path(path).unlink()
-        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-        self.assertIn("tiers.l3-driver", proc.stdout)
-
-    def test_unmodified_registry_check_exits_zero_on_the_real_files(self):
-        proc = run_cli("render", "openhands", "--check")
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("ok:", proc.stdout)
-
-    def test_missing_tier_profiles_file_exits_one(self):
-        proc = run_cli("render", "openhands", "--check",
-                       "--tier-profiles", "/nonexistent/tier-profiles.json")
-        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-
-
-class MissingTierFailsOpenhandsRenderTests(unittest.TestCase):
-    """render_openhands() fails loudly, naming the id, when the registry and
-    OPENHANDS_TIER_ORDER disagree on which openhands profiles exist - never
-    silently drops or invents one (the same 'never mask a real gap' rule as
-    render_ide()'s IDE_MODEL_ORDER check)."""
-
-    def test_a_profile_missing_from_the_registry_raises_and_names_it(self):
-        reg = copy.deepcopy(real_registry())
-        del reg["routes"]["l3-driver"]["surfaces"]["omniroute"]["openhands_profile"]
-        with self.assertRaises(ValueError) as ctx:
-            registry.render_openhands(reg)
-        self.assertIn("l3-driver", str(ctx.exception))
-
-    def test_an_unexpected_extra_profile_raises_and_names_it(self):
-        reg = copy.deepcopy(real_registry())
-        reg["routes"]["t4-rag"]["surfaces"]["litellm"]["openhands_profile"] = {
-            "max_input_tokens": 1, "max_output_tokens": 1, "reasoning": False}
-        with self.assertRaises(ValueError) as ctx:
-            registry.render_openhands(reg)
-        self.assertIn("litellm-t4-rag", str(ctx.exception))
-
-    def test_a_direct_profile_route_missing_from_the_id_table_raises(self):
-        reg = copy.deepcopy(real_registry())
-        reg["routes"]["deepseek-v4.1-flash"]["surfaces"]["openhands"] = {
-            "direct_profile": {"model": "x/y", "max_input_tokens": 1,
-                               "max_output_tokens": 1, "reasoning": False}}
-        with self.assertRaises(ValueError) as ctx:
-            registry.render_openhands(reg)
-        self.assertIn("deepseek-v4.1-flash", str(ctx.exception))
-
-
-class SyncOpenhandsProfilesSourcesFromRegistryTests(unittest.TestCase):
-    """A4d retarget: tools/sync-openhands-profiles.py's default (unflagged)
-    spec now comes from tools/registry.py's render_openhands() instead of
-    reading configuration/openhands/tier-profiles.json directly; --spec stays
-    an explicit override onto the old file's own shape - the same convention
-    A4c gave tools/sync-ide-models.py's --catalog flag."""
-
-    def test_default_spec_matches_the_registry_render(self):
-        sync = _load_sync_openhands_profiles_tool()
-        spec = sync.load_spec(None, REGISTRY_PATH)
-        self.assertEqual(spec, registry.render_openhands(real_registry()))
-
-    def test_explicit_spec_flag_still_reads_the_old_file_directly(self):
-        sync = _load_sync_openhands_profiles_tool()
-        spec = sync.load_spec(TIER_PROFILES_PATH, REGISTRY_PATH)
-        self.assertEqual(spec, real_tier_profiles())
-
-    def test_cli_default_run_still_matches_the_committed_spec(self):
-        # tests/run-tests.sh's own "tier profiles come from the spec, installer
-        # and tool agree" case is the real regression coverage for this (grepped
-        # per task A4d's own brief); this only proves the Python entry point
-        # picked the registry-sourced path by default.
-        with tempfile.TemporaryDirectory() as d:
-            env = dict(os.environ, AUTOOS_OMNIROUTE_KEY="sk-fake-registry-test-key")
-            for var in ("LITELLM_MASTER_KEY", "AUTOOS_LITELLM_API_KEY", "OPENROUTER_API_KEY"):
-                env.pop(var, None)
-            proc = subprocess.run(
-                [sys.executable, str(SYNC_OPENHANDS_PROFILES_TOOL),
-                 "--openhands-dir", d, "--keys-file", str(Path(d) / "none.yml"),
-                 "--litellm-env", str(Path(d) / "none.env")],
-                cwd=str(ROOT), capture_output=True, text=True, timeout=30, env=env,
-            )
-            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            # l1-orchestrator was the canary until it fail-closed 2026-09-27
-            # (omitted: Zen client-bound, OpenRouter off); l2-worker is the
-            # servable equivalent.
-            written = Path(d) / "profiles" / "l2-worker.json"
-            self.assertTrue(written.exists())
-            self.assertEqual(json.loads(written.read_text())["model"], "openai/l2-worker")
-
-
 class ModelsDocRenderMatchesTodayTests(unittest.TestCase):
     """Render of the real registry equals docs/models.md's committed
     "models-doc" block, byte for byte (task A4e; docs/plans/2026-09-25-
@@ -1413,10 +1224,10 @@ class ModelsDocMarkerLocationTests(unittest.TestCase):
 
 class UnknownModelsDocDocsFlagStillGoesThroughRenderTargetsTests(unittest.TestCase):
     """models-doc is wired into the same `render <target>` subparser tree as
-    omniroute/litellm/ide/openhands - it must not disturb them."""
+    omniroute/litellm/ide - it must not disturb them."""
 
     def test_existing_render_targets_still_work(self):
-        for target in ("omniroute", "litellm", "ide", "openhands"):
+        for target in ("omniroute", "litellm", "ide"):
             proc = run_cli("render", target, "--check")
             self.assertEqual(proc.returncode, 0, "%s: %s" % (target, proc.stdout + proc.stderr))
 
@@ -1599,8 +1410,7 @@ class GatewayLegsFilterTests(unittest.TestCase):
 
 class NoServableLegOffersNoDeclarationTests(unittest.TestCase):
     """OR1d (ONE-ROUTER step 1d): a route that declares legs but has no
-    gateway-servable leg is offered by no declaration - render_ide and
-    render_openhands drop it exactly as render_omniroute/render_litellm_blocks
+    gateway-servable leg is offered by no declaration - render_ide drops it exactly as render_omniroute/render_litellm_blocks
     already do. A deliberately legless route (the LiteLLM-only *-paid and the
     dynamic auto* routes) keeps its declaration: it never promised a gateway
     leg, so the rule does not reach it. docs/models.md is deliberately out of
@@ -1638,52 +1448,6 @@ class NoServableLegOffersNoDeclarationTests(unittest.TestCase):
         ids = [m["id"] for m in registry.render_ide(reg)["models"]]
         self.assertIn("samba/gpt-oss-120b", ids)
         self.assertIn("samba/MiniMax-M3", ids)
-
-    def test_openhands_drops_a_tier_that_declares_legs_but_serves_none(self):
-        # PROVFIX3 finding 7: T1FREE re-serviced every tier that used to be in
-        # the dropped set, so the real registry alone proves nothing here.
-        # Synthesize the dead route instead of commenting the assertion out.
-        reg = copy.deepcopy(real_registry())
-        route = reg["routes"]["l1-orchestrator"]
-        route.setdefault("unavailable_legs", {})
-        for leg in list(route["legs"]):
-            route["unavailable_legs"][leg] = {"available": False}
-        self.assertEqual(registry.gateway_legs(route, reg), [])
-        ids = {t["id"] for t in registry.render_openhands(reg)["tiers"]}
-        self.assertNotIn("l1-orchestrator", ids)
-        self.assertNotIn("litellm-l1-orchestrator", ids)
-        # every other openhands declaration is untouched by the gate
-        self.assertEqual(len(ids), len(registry.render_openhands(real_registry())["tiers"]) - 2)
-
-    def test_openhands_keeps_a_tier_whose_route_now_declares_no_legs(self):
-        # The rule reaches a route that DECLARED legs and cannot serve them -
-        # never one that declares none at all.
-        reg = copy.deepcopy(real_registry())
-        reg["routes"]["l1-orchestrator"]["legs"] = []
-        ids = {t["id"] for t in registry.render_openhands(reg)["tiers"]}
-        self.assertIn("l1-orchestrator", ids)
-        self.assertIn("litellm-l1-orchestrator", ids)
-
-    def test_openhands_tier_returns_when_its_leg_becomes_servable(self):
-        # FREEKEYS-2c (D-141) put a servable free band (scaleway/nebius) ahead of
-        # free_ai in this route, so gating one leg no longer empties it: gate
-        # EVERY leg and its declaration goes; lift the gate and it comes back.
-        gated = copy.deepcopy(real_registry())
-        route = gated["routes"]["l3-driver-free-only"]
-        route.setdefault("unavailable_legs", {})
-        for leg in list(route["legs"]):
-            route["unavailable_legs"][leg] = {"available": False}
-        self.assertEqual(registry.gateway_legs(route, gated), [])
-        gone = {t["id"] for t in registry.render_openhands(gated)["tiers"]}
-        self.assertNotIn("l3-driver-free-only", gone)
-        self.assertNotIn("litellm-l3-driver-free-only", gone)
-
-        served = copy.deepcopy(gated)
-        for leg in list(served["routes"]["l3-driver-free-only"]["legs"]):
-            served["routes"]["l3-driver-free-only"]["unavailable_legs"].pop(leg, None)
-        ids = {t["id"] for t in registry.render_openhands(served)["tiers"]}
-        self.assertIn("l3-driver-free-only", ids)
-        self.assertIn("litellm-l3-driver-free-only", ids)
 
     def test_models_doc_is_not_filtered(self):
         # Out of scope by OR1d's own decision: models-doc still shows every
@@ -1740,10 +1504,6 @@ class UnavailableUntilRenderIndependenceTests(unittest.TestCase):
     def test_ide_render_ignores_unavailable_until(self):
         self.assertEqual(registry.render_ide(real_registry()),
                          registry.render_ide(self.with_untils()))
-
-    def test_openhands_render_ignores_unavailable_until(self):
-        self.assertEqual(registry.render_openhands(real_registry()),
-                         registry.render_openhands(self.with_untils()))
 
     def test_models_doc_render_ignores_unavailable_until(self):
         self.assertEqual(registry.render_models_doc(real_registry()),
@@ -1955,12 +1715,6 @@ class FreeAiRenderTests(unittest.TestCase):
     def test_ide_lists_t3_driver_free_only_again(self):
         ids = [m["id"] for m in registry.render_ide(real_registry())["models"]]
         self.assertIn("l3-driver-free-only", ids)
-
-    def test_openhands_lists_both_t3_driver_free_only_tiers_again(self):
-        ids = {t["id"] for t in
-               registry.render_openhands(real_registry())["tiers"]}
-        self.assertIn("l3-driver-free-only", ids)
-        self.assertIn("litellm-l3-driver-free-only", ids)
 
     def test_combos_file_matches_the_render(self):
         rendered = registry.render_omniroute(real_registry())
@@ -2228,31 +1982,6 @@ class IdeContextAndEffortFollowServedLegsTests(unittest.TestCase):
             self.assertNotIn("reasoning_effort", entry, route_id)
         entry = self._ide_entry(real_registry(), "l3-review-codebase")
         self.assertEqual(entry["effort_ladder"], ["low", "medium", "high"])
-
-    def test_openhands_max_input_tokens_is_clamped(self):
-        # CIGREEN: expectation moved by 20c4a816 (TASK3 window raise) +
-        # 018438ed (TASK1 1M-only band): the min servable t1 window is 1M, so
-        # the clamp keeps the 1M profile value. Pins the rule: each tier
-        # carries its surface profile value clamped to the servable legs.
-        reg = real_registry()
-        tiers = {t["id"]: t for t in
-                 registry.render_openhands(reg)["tiers"]}
-        for tier_id in ("l1-orchestrator", "litellm-l1-orchestrator"):
-            # PREFIX-STRIP 2026-10-14: omniroute tiers are unprefixed, so the
-            # gateway is the litellm- prefix when present, else omniroute.
-            if tier_id.startswith("litellm-"):
-                gw, route_id = "litellm", tier_id[len("litellm-"):]
-            else:
-                gw, route_id = "omniroute", tier_id
-            route = reg["routes"][route_id]
-            profile = route["surfaces"][gw]["openhands_profile"]
-            self.assertEqual(
-                tiers[tier_id]["max_input_tokens"],
-                registry.clamp_route_context(
-                    route, reg, profile["max_input_tokens"]),
-                tier_id)
-            self.assertEqual(tiers[tier_id]["max_input_tokens"], 1000000, tier_id)
-
 
 class VertexNoKeyLitellmSkipTests(unittest.TestCase):
     """T1-CLEAN-4 K6 (2026-10-01): providers.vertex_ai authenticates from a GCP

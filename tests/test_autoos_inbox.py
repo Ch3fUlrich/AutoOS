@@ -41,7 +41,7 @@ AGENT_MOD = load_agent()
 # The four real records the sample inbox writes in one second (2026-09-25T19:21:08Z).
 COLLIDING = (
     "2026-09-25T19:21:08Z from L1-backlog: ask - F5 is in my backlog but both files are yours.\n"
-    "2026-09-25T19:21:08Z lesson: OpenHands SDK 1.36.0 loads .agents/skills natively.\n"
+    "2026-09-25T19:21:08Z lesson: the sample SDK 1.36.0 loads .agents/skills natively.\n"
     "2026-09-25T19:21:08Z lesson: auto-mode classifier denies the ai-stack.sh migrate plan.\n"
     "2026-09-25T19:21:08Z lesson: six unnamed playwright containers were running.\n"
 )

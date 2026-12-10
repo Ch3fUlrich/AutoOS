@@ -6,41 +6,6 @@
 describe "AI routing"
 
 
-if it "openhands pulls the current image and announces in dry run"; then
-    ok=1
-    grep -q 'docker.openhands.dev/openhands/openhands:latest' lib/linux/install.sh || ok=0
-    grep -q 'install_openhands' lib/linux/install.sh || ok=0
-    out="$( ( AUTOOS_DRY_RUN=1; install_openhands ) 2>&1)"
-    [[ "$out" == *"would pull"* ]] || ok=0
-    if (( ok )); then pass; else fail "openhands installer is stale or silent in dry run"; fi
-fi
-
-if it "openhands wires the LLM through OmniRoute in start-stack"; then
-    ok=1
-    for f in configuration/start-stack.ps1 configuration/start-stack.sh; do
-        grep -q 'LLM_MODEL=openai/l1-orchestrator' "$f" || { ok=0; echo "missing model in $f" >&2; }
-        grep -q 'LLM_BASE_URL' "$f" || ok=0
-        grep -q 'docker.openhands.dev/openhands/openhands:latest' "$f" || ok=0
-        grep -q '3000:3000' "$f" || ok=0
-    done
-    if (( ok )); then pass; else fail "start-stack does not route OpenHands correctly"; fi
-fi
-
-if it "the OpenHands template carries the LiteLLM provider prefix"; then    # Every model line, not a sample: a new unprefixed line is the exact
-    # "LLM Provider NOT provided" mismatch this guards against.
-    bad="$(grep -nE '^[[:space:]]*model[[:space:]]*=' configuration/openhands/config.toml |
-        grep -v 'openai/' || true)"
-    ok=1
-    grep -q 'model = "openai/l1-orchestrator"' configuration/openhands/config.toml || ok=0
-    grep -q 'model = "openai/l3-driver"' configuration/openhands/config.toml || ok=0
-    # PROVFIX3 finding 6: l1-orchestrator-clean must NOT come back — the combo is
-    # omitted (DSMAX 2026-09-27) and apply.sh prunes it, so the profile 404s.
-    if grep -q 'openai/l1-orchestrator-clean' configuration/openhands/config.toml; then ok=0; fi
-    if [[ -n "$bad" ]]; then fail "model lines without the openai/ prefix: $bad"
-    elif (( ok )); then pass
-    else fail "template is missing the expected tier models"; fi
-fi
-
 if it "provider status never carries key values"; then
     if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 7) else 1)' 2>/dev/null; then
         skip "python3 < 3.7 cannot import serve.py"
@@ -2389,19 +2354,6 @@ PY
         "omniroute/l1-orchestrator|http://127.0.0.1:20128/v1|models-agree|True|autoos-agent,context7,graphify,omnigraph,playwright,serena|pin-ok,pin-ok,pin-ok,pin-ok,pin-ok,pin-ok"
 fi
 
-if it "openhands template has tiers and no secrets"; then
-    ok=1
-    # l1-orchestrator-clean deliberately absent (PROVFIX3 finding 6 — its combo is
-    # pruned, so the table would 404); the previous test asserts it stays gone.
-    for s in '\[llm\]' '\[llm.l1-orchestrator\]' '\[llm.l2-worker\]' '\[llm.l3-driver\]' '\[llm.l2-worker-clean\]' '\[llm.l3-driver-clean\]' '\[llm.t4-rag\]' '\[llm.litellm-l1-orchestrator\]' '\[llm.litellm-l2-worker\]' '\[llm.litellm-l3-driver\]' '\[llm.draft_editor\]' '\[agent.CodeActAgent\]'; do
-        grep -q "$s" configuration/openhands/config.toml || { ok=0; echo "missing: $s" >&2; }
-    done
-    grep -q 'host.docker.internal:20128' configuration/openhands/config.toml || ok=0
-    grep -qE 'sk-[A-Za-z0-9]{10,}' configuration/openhands/config.toml && ok=0
-    grep -q 'api_key = ""' configuration/openhands/config.toml || ok=0
-    if (( ok )); then pass; else fail "openhands template is incomplete or leaks secrets"; fi
-fi
-
 if it "start-stack.sh is valid bash and names the client key"; then
     bash -n configuration/start-stack.sh || { fail "syntax error"; }
     ok=1
@@ -2446,45 +2398,6 @@ if it "start-stack.sh and apply.sh default the repeated-429 rotation policy, res
     if (( ok )); then pass; else fail "429-rotation policy defaults regressed"; fi
 fi
 
-if it "openhands launch is detached, probed and stale-settings safe"; then
-    # -it fails without a TTY and foreground never returns; schema_version 6
-    # settings 500 the current image. Both fixed 2026-09-21 - pin the shape.
-    # 2026-09-23: the guard repairs in place instead of deleting (the old
-    # shape moved the whole file aside and lost the user's profiles/keys).
-    # It must target agent_settings.schema_version (top-level stays 2-3 on
-    # broken files too) and strip the agent-canvas `enabled` MCP keys.
-    ok=1
-    for f in configuration/start-stack.ps1 configuration/start-stack.sh; do
-        grep -q 'docker run -d ' "$f" || { ok=0; echo "not detached: $f" >&2; }
-        grep -q 'docker run -it' "$f" && { ok=0; echo "still -it: $f" >&2; }
-        grep -q 'agent_settings.schema_version\|agent_settings.*schema_version' "$f" || { ok=0; echo "wrong schema_version level: $f" >&2; }
-        grep -q 'autoos-backup' "$f" || { ok=0; echo "no backup: $f" >&2; }
-        grep -q 'docker logs openhands-app' "$f" || { ok=0; echo "no probe: $f" >&2; }
-        # Tier profiles re-project from the spec on every start (never stale).
-        grep -q 'sync-openhands-profiles' "$f" || { ok=0; echo "never syncs: $f" >&2; }
-        # Repair, not delete: only versions NEWER than the image (> 4) clamp
-        # down; older payloads keep theirs so the image's own migrations run.
-        grep -qE '> 4|-gt 4' "$f" || { ok=0; echo "wrong clamp version: $f" >&2; }
-        # The agent-canvas `enabled` MCP key 500s the image (extra_forbidden).
-        grep -q 'enabled' "$f" || { ok=0; echo "no enabled-key strip: $f" >&2; }
-        # Repair, not delete, for parseable files: the version-mismatch path
-        # must clamp in place (at most one settings.json removal remains: the
-        # unparseable-file fallback, where there is nothing to preserve).
-        grep -qE 'schema_version.?\s?\]?\s?= 4' "$f" || { ok=0; echo "no in-place clamp: $f" >&2; }
-        [[ "$(grep -cE 'Remove-Item \$ohSettings|rm -f "\$oh_settings"' "$f")" -le 1 ]] || { ok=0; echo "deletes parseable user settings: $f" >&2; }
-    done
-    if (( ok )); then pass; else fail "openhands launch shape regressed"; fi
-fi
-
-if it "OpenHands mcp_config carries no enabled key (live schema forbids it)"; then
-    # The live MCPServer model (additionalProperties false) rejects 'enabled'
-    # with extra_forbidden and 500s /api/v1/settings (measured 2026-09-21).
-    # Only the double-quoted form is asserted: the opencode writer's
-    # single-quoted 'enabled': True is schema-legal and stays.
-    n="$(grep -c '"enabled": True' lib/linux/install.sh || true)"
-    assert_eq "$n" "0"
-fi
-
 if it "mirror-litellm-env projects keys without printing them"; then
     tmp="$(mktemp -d)"
     printf 'groq: dummy-groq-1\nmeta: dummy-meta-2\ncohere: dummy-cohere-3\nSambaNova: dummy-samba-4\nzen: REPLACE_WITH_ZEN_KEY\n' >"$tmp/api-keys.yml"
@@ -2513,8 +2426,7 @@ fi
 if it "no committed secrets in router files"; then    # Report file:line only - a failure message must never echo the value it
     # found into logs or a terminal shared with anyone else.
     hits="$(grep -rnE 'sk-[A-Za-z0-9]{10,}' configuration/litellm/config.yaml \
-        configuration/litellm/.env.example opencode.jsonc \
-        configuration/openhands/config.toml 2>/dev/null | cut -d: -f1,2 || true)"
+        configuration/litellm/.env.example opencode.jsonc 2>/dev/null | cut -d: -f1,2 || true)"
     # .env.example is the sanctioned placeholder pattern; only real-looking keys fail.
     if [[ -z "$hits" ]]; then pass; else fail "credential-shaped value at: $hits"; fi
 fi
