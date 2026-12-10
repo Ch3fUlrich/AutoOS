@@ -60,10 +60,7 @@ $script:Services = @(
         unit = 'autoos-litellm'; actions = @('resume-stack') },
     [ordered]@{ id = 'opencode'; name = 'opencode serve (web UI)'; port = 4096; path = '/'
         bind = '127.0.0.1'; auth = 'Upstream v2 auth bypass; network bind is binding control'
-        unit = 'autoos-opencode'; actions = @('start-opencode-serve') },
-    [ordered]@{ id = 'openhands'; name = 'OpenHands'; port = 3000; path = '/'
-        bind = '0.0.0.0'; auth = 'none - reach it only through the proxy'
-        unit = $null; actions = @('start-openhands') }
+        unit = 'autoos-opencode'; actions = @('start-opencode-serve') }
 )
 
 # The only commands the page can run. live = $false is a dry run (no
@@ -72,7 +69,6 @@ $script:Services = @(
 $script:ServiceActions = [ordered]@{
     'apply-dry-run'        = @{ label = 'Apply router (dry run)'; live = $false; script = 'configuration\omniroute\apply.ps1'; args = @('-DryRun') }
     'apply'                = @{ label = 'Apply router'; live = $true; script = 'configuration\omniroute\apply.ps1'; args = @() }
-    'start-openhands'      = @{ label = 'Start OpenHands'; live = $true; script = 'configuration\start-stack.ps1'; args = @('-App', 'openhands') }
     'start-opencode-serve' = @{ label = 'Start opencode serve'; live = $true; script = 'configuration\start-stack.ps1'; args = @('-App', 'opencode-serve') }
     'resume-stack'         = @{ label = 'Resume the stack'; live = $true; script = 'configuration\autostart\Start-AutoOSStack.ps1'; args = @() }
 }
@@ -80,8 +76,8 @@ $script:ServiceActions = [ordered]@{
 function Get-AutoOSServiceStatus {
     <#
       .SYNOPSIS
-        Live status of every AI service (gateway, litellm, opencode serve,
-        OpenHands). -Probe { param($port, $path) <http code> } is injectable
+        Live status of every AI service (gateway, litellm, opencode serve).
+        -Probe { param($port, $path) <http code> } is injectable
         so tests never touch this machine's ports; 0 means nothing answered.
     #>
     param([scriptblock]$Probe)

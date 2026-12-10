@@ -2025,7 +2025,7 @@ async function saveSecret(p) {
 }
 
 /* ── AI services: live status + the existing setup actions ─────────────── */
-/* GET /api/services probes gateway, litellm, opencode serve and OpenHands on
+/* GET /api/services probes gateway, litellm, and opencode serve on
    the server's loopback; POST /api/services/action runs one allowlisted
    script (apply.sh, start-stack.sh, Start-AutoOSStack.sh) into the Run tab. */
 let servicesTimer = null;

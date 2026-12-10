@@ -32,7 +32,6 @@ Each is rendered by `python tools/registry.py render <surface>` and verified by
 | `configuration/omniroute/combos.json` | `render omniroute` — keys `$comment`, `retired`, `omitted`, `d657_combos`, `combos`; hand `$comment`s are kept, structure is generated |
 | `configuration/litellm/config.yaml` (AUTOOS-MANAGED tier blocks) | `render litellm` (or `python tools/sync-router-tiers.py`) |
 | `catalog/ide-models.json` | `render ide` |
-| `configuration/openhands/tier-profiles.json` | `render openhands` |
 | `docs/models.md` (AUTOOS-MANAGED table) | `render models-doc` |
 
 `combos.json` `retired` mirrors `OMNIROUTE_RETIRED_IDS`; `omitted` is for
@@ -68,11 +67,8 @@ gate after touching them.
 ## Population scripts (client model lists)
 
 - `tools/sync-ide-models.py` — syncs every client's gateway model list from the
-  registry render: the `opencode.jsonc` managed blocks (repo root),
-  `configuration/openhands/config.toml`, and the tier-profile surfaces.
+  registry render: the `opencode.jsonc` managed blocks (repo root).
   `--check` prints a diff and changes nothing.
-- `tools/sync-openhands-profiles.py` — regenerates OpenHands gateway tier
-  profiles from the spec (`--openhands-dir <dir>`; also `--consumer`).
 - `tools/render-opencode-container-config.py` — derives the container's opencode
   config from the host's own; the container copy is never hand-kept.
 

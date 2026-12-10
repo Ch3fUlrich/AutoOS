@@ -1,6 +1,6 @@
 ---
 name: routing-registry
-description: The one how-to for OmniRoute routing - combos, providers, models, routes. File map (catalog/ai-registry.json is the one model truth D-2038; configuration/omniroute/combos.json is generated; live/server-combos.json is the drift snapshot; probes + availability ledger; the opencode/OpenHands population scripts), the ADD/MODIFY path (registry edit -> render --check -> combo-contract -> apply --dry-run -> GO -> apply), the REMOVE path (combos retired list, routes unavailable_legs, model/provider deletion with every consumer re-rendered), the TORDER tier/window rule, and live-state reads (read-only MCP RT-P5-OR-MCP / apply.sh --drift only; never ~/.omniroute edits or MCP/API writes). Use whenever adding, modifying, removing or auditing a route, model, provider or combo.
+description: The one how-to for OmniRoute routing - combos, providers, models, routes. File map (catalog/ai-registry.json is the one model truth D-2038; configuration/omniroute/combos.json is generated; live/server-combos.json is the drift snapshot; probes + availability ledger; the opencode population script), the ADD/MODIFY path (registry edit -> render --check -> combo-contract -> apply --dry-run -> GO -> apply), the REMOVE path (combos retired list, routes unavailable_legs, model/provider deletion with every consumer re-rendered), the TORDER tier/window rule, and live-state reads (read-only MCP RT-P5-OR-MCP / apply.sh --drift only; never ~/.omniroute edits or MCP/API writes). Use whenever adding, modifying, removing or auditing a route, model, provider or combo.
 ---
 
 # Routing registry — OmniRoute combos, providers, models, routes
@@ -19,7 +19,7 @@ scripts reference this skill; they do not restate it.
 | `configuration/omniroute/capability-overrides.json`, `context-overrides.json`, `custom-models.json` | live-gateway override inputs, applied by their appliers |
 | `configuration/omniroute/live/server-combos.json` | drift snapshot read by `apply.sh --drift` |
 | `configuration/omniroute/probes/` | recorded probe TSVs + leg measurements |
-| `tools/sync-ide-models.py`, `tools/sync-openhands-profiles.py` | population scripts for the opencode / OpenHands surfaces |
+| `tools/sync-ide-models.py` | population script for the opencode surface |
 | `tools/probe-ledger.py` | availability ledger (state: `logs/routing/availability.json`, git-ignored) |
 
 ## ADD / MODIFY (details: [add-modify](references/add-modify.md))
@@ -36,7 +36,7 @@ GO (operator/router) -> apply**. Never reorder these steps.
    `--out` is scratch-only except `render ide --out catalog/ide-models.json`.
 3. `python tools/combo-contract.py` — exit 0, every combo PASS.
 4. Re-render/sync every surface until green: `python tools/registry.py render
-   litellm|ide|openhands|models-doc --check`, `python tools/sync-ide-models.py
+   litellm|ide|models-doc --check`, `python tools/sync-ide-models.py
    --check` (or `python tools/sync-router-tiers.py --check`).
 5. `python tools/registry.py check` + `validate`, `python tools/audit-router.py
    --offline`, `pytest tests/test_registry.py` (the targeted registry gate —

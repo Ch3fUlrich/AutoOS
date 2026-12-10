@@ -159,10 +159,8 @@ try {
     It "has no agent-canvas adapter: agent-canvas is a web-UI launcher, not a headless CLI" {
         # Measured 2026-09-18 (agent-canvas 1.19.0 --help): its only options are
         # --port, --public, --frontend-only, --backend-only, --info, --version.
-        # An adapter driving --prompt/--model/--headless/--session cannot work,
-        # and aliasing "openhands" to it would route work into a web server.
+        # An adapter driving --prompt/--model/--headless/--session cannot work.
         Assert-True (-not ((Get-AdapterNames -IncludeExperimental) -contains "agent-canvas")) "agent-canvas must not be registered"
-        Assert-Equal "openhands" (Resolve-AdapterName "openhands")
         Assert-Equal "canvas" (Resolve-AdapterName "canvas")
     }
 

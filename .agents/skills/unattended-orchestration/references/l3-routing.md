@@ -165,7 +165,7 @@ tracked task):
 The gate reduces what a leaf can see to content that is already public, and the fences shrink
 the rest. Keep private-repo lanes on private-safe models, whatever the gate would allow.
 
-## 5. What to add to OpenCode and OpenHands (AutoOS, one catalogue)
+## 5. What to add to OpenCode (AutoOS, one catalogue)
 
 `catalog/ai-registry.json` is the single source. Its `models` map holds the OpenRouter entries
 (all `:free`) and the local Ollama model (M: `catalog/ai-registry.json`). Proposed additions:
@@ -178,10 +178,9 @@ the rest. Keep private-repo lanes on private-safe models, whatever the gate woul
   - `liquid/lfm-2.5-2.6b:free`.
 - **Every entry gains the router's fields:** `tier`, `family`, `pool`, `ctx`, `max_out`,
   `price_in`, `price_out`, `free`, `tools`, `privacy`, `tok_s` (measured, else null), and `route`
-  (`opencode` / `openhands` / `ollama`).
+  (`opencode` / `ollama`).
 - **Local Ollama:**
-  - models in the OpenCode provider (`Set-AutoOSOpenCodeConfig` / `install.sh`) and one OpenHands
-    `ollama-<name>.json` profile each: `gemma4:26b`, `laguna-xs-2.1`, `north-mini-code-1.0`,
+  - models in the OpenCode provider (`Set-AutoOSOpenCodeConfig` / `install.sh`): `gemma4:26b`, `laguna-xs-2.1`, `north-mini-code-1.0`,
     `nemotron-3-nano:30b-a3b-q4_K_M`, `gpt-oss:20b`;
   - `reasoning_effort: "none"` where the model is non-reasoning (the existing profile's rule);
   - Ollama server settings AutoOS does not set today (M: zero hits): `OLLAMA_CONTEXT_LENGTH`

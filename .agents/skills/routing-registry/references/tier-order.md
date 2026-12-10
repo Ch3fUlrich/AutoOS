@@ -77,8 +77,7 @@ not legless. **Never set provider available:false** (drops `:free` too).
 ### New credit singles (class credit)
 
 `vertex-gemini-3.8-flash`: single leg, strategy priority, `surfaces.omniroute`
-(clients `[opencode]`, context/declared, display_name, output; no
-openhands_profile per groq/hf precedent). (`ovh-qwen3-coder-30b` was retired by
+(clients `[opencode]`, context/declared, display_name, output). (`ovh-qwen3-coder-30b` was retired by
 OVHCODER-DROP 2026-10-08 — OVH withdrew the model upstream, live 404 — and
 `ovh-qwen3.8-27b` / `ovh-gpt-oss-120b` were removed with the whole `ovhcloud`
 provider 2026-10-18 (D-1816(12)): no OVH credit single exists any more.)

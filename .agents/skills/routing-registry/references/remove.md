@@ -22,7 +22,7 @@ Precedent: `OVHCODER-DROP` 2026-10-08, `DIRETIRED` 2026-10-13.
    hand entry naming the dead id is a consumer, not a comment.
 4. Re-render every consumer and check:
    `python tools/registry.py render omniroute --check`, `render litellm|ide|
-   openhands|models-doc --check`, `python tools/sync-ide-models.py --check`.
+   models-doc --check`, `python tools/sync-ide-models.py --check`.
 5. Never merge a retired id back. The tests pin retirements as "retired, not
    merged" — a route resurrected by a lane merge is exactly the defect those
    pins exist to catch (`OVHCODER-DROP-RESTORE` 2026-10-08). If the id must

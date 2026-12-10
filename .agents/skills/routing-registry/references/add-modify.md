@@ -56,9 +56,8 @@ you can widen.
 ```sh
 python tools/registry.py render litellm --check
 python tools/registry.py render ide --check
-python tools/registry.py render openhands --check
 python tools/registry.py render models-doc --check
-python tools/sync-ide-models.py --check               # opencode.jsonc + openhands
+python tools/sync-ide-models.py --check               # opencode.jsonc
 ```
 
 All exit 0.
@@ -75,7 +74,7 @@ file:
 | `configuration/omniroute/combos.json` | no writer owns it — render to stdout or a scratch path and copy the structure into the committed file by hand (keep the hand `$comment`s and the dated TORDER entry), then `render omniroute --check` proves it (equality ignores `$comment` and key order) |
 | `configuration/litellm/config.yaml` | `python tools/sync-router-tiers.py` — writes the AUTOOS-MANAGED tier blocks in place (`--check` only diffs) |
 | `catalog/ide-models.json` | `python tools/registry.py render ide --out catalog/ide-models.json` — the one sanctioned render write (its `--help` says so) |
-| `configuration/openhands/tier-profiles.json`, `opencode.jsonc`, `configuration/openhands/config.toml` | `python tools/sync-ide-models.py` — writes every client surface (`--check` only diffs) |
+| `opencode.jsonc` | `python tools/sync-ide-models.py` — writes every client surface (`--check` only diffs) |
 | `docs/models.md` | hand splice only — there is no `--write`: run `python tools/registry.py render models-doc` and replace the text between the `AUTOOS-MANAGED-START/END models-doc` markers with its output |
 
 Then re-run every `--check` above until green. Prove the client limits moved

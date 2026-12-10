@@ -88,11 +88,3 @@ python custom_orchestration/examples/run_orchestrator.py --mode live --force-pro
 3. Implement strategy-aware shaping in `build_request()`.
 4. Register it in `custom_orchestration/providers/registry.py`.
 5. Route a role to it in `agent_orchestration.config.yaml` → `role_provider_routing`.
-
-## Relationship to OpenHands
-
-OpenHands is a stronger *execution* engine (Docker sandbox, LiteLLM breadth, memory condensation);
-this scaffold is a *coordination* framework (contract-first handoffs, risk-gated routing,
-policy-driven verification). The decision to treat OpenHands as a provider adapter rather than a
-replacement is recorded in
-[ADR 0005](../../docs/decisions/0005-openhands-as-provider-adapter.md).

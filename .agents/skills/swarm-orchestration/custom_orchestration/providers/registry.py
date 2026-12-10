@@ -7,7 +7,6 @@ from providers.claude_code import ClaudeCodeAdapter
 from providers.codex import CodexAdapter
 from providers.deepseek_tui import DeepSeekTUIAdapter
 from providers.local_glm import LocalGLMAdapter
-from providers.openhands import OpenHandsAdapter
 from providers.ollama import OllamaAdapter
 
 
@@ -17,7 +16,6 @@ class ProviderRegistry:
             "claude_code": ClaudeCodeAdapter(),
             "antigravity": AntigravityAdapter(),
             "codex": CodexAdapter(),
-            "openhands": OpenHandsAdapter(),
             "deepseek_tui": DeepSeekTUIAdapter(),
             "local_glm": LocalGLMAdapter(),
             "ollama": OllamaAdapter(),

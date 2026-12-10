@@ -217,7 +217,7 @@ read-only sandbox). Otherwise file edits are approved and anything else asks.
   and the Go seats train on prompts, so `--free` is public-only work — `--free --clean` and a
   `privacy=sensitive` card are refused.
 
-### Over MCP (OpenHands, Claude Code, opencode)
+### Over MCP (Claude Code, opencode)
 
 `tools/autoos_agent_mcp.py` is a stdio MCP server
 (`uv --quiet run --no-project --with 'mcp<2' python tools/autoos_agent_mcp.py`).
@@ -236,7 +236,6 @@ using the pin in `catalog/agent-harness.json`, in these places:
 
 - `.mcp.json` (the project server, approved in `.claude/settings.local.json`)
 - the `mcp` servers of `opencode.jsonc`
-- OpenHands `mcp_config`
 
 Only spawning roles list the server (orchestrator, suborchestrator).
 `agent_harness.py check` refuses a leaf role that does, and leaf agents get
@@ -345,35 +344,22 @@ your Tailscale IPv4.
 
 | Path | URL (phone via Tailscale) | Role |
 |---|---|---|
-| OpenHands | `http://<tail-ip>:3000` | PRIMARY agent UI (t1 inside) |
-| opencode serve | `http://<tail-ip>:4096` | FALLBACK if OpenHands breaks (`AUTOOS_OPENCODE_HOST=<your-address> opencode serve --hostname <your-address> --port 4096`; default is 127.0.0.1 and a wildcard is refused - D-2542) |
+| opencode serve | `http://<tail-ip>:4096` | PRIMARY agent UI (`AUTOOS_OPENCODE_HOST=<your-address> opencode serve --hostname <your-address> --port 4096`; default is 127.0.0.1 and a wildcard is refused - D-2542) |
 | OmniRoute | `http://<tail-ip>:20128` | router for Desktop/nvim (client key via env, never URL) |
 | AutoOS `--serve` | loopback only unless elevated | installer UI; LAN bind needs `netsh http add urlacl url=http://+:8777/ user=<you>` from an elevated shell, then `setup.ps1 -Serve -Bind 0.0.0.0` |
 
-Fallback order when something breaks: OpenHands → opencode serve →
+Fallback order when something breaks: opencode serve →
 opencode desktop → nvim+sidekick
 (`<leader>aa`). Every leg routes through :20128, so a single client
 key restores all of them. Watchdog: `configuration/healthcheck.*`
-(probe :20128/:3000/:4096/:8777, `--fix` restarts via start-stack).
+(probe :20128/:4096/:8777, `--fix` restarts via start-stack).
 
-## Where subagents run: opencode vs OpenHands
+## Where subagents run
 
-Unattended orchestration spans **two runtimes**, not one:
-
-- **opencode runtime** (this repo's harness): t1/t2/t3 agents
-  above, spawned via the `subagent` tool with `omniroute/t*-*` models.
-  Fast, cheap, file-scoped — this is where the 3-tier pattern executes.
-- **OpenHands** (`:3000`, `openhands-app` container): the durable
-  multi-project agent UI. One container per checkout today
-  (`start-stack.ps1 -App openhands`); run a second container per extra
-  project (separate port + `~/.openhands` mount). OpenHands is the
-  PRIMARY phone UI and the place long autonomous runs live; opencode
-  `serve` (`:4096`) is its fallback, not its replacement.
-- **Agent Canvas** (port 8000, beta): upstream's multi-backend control
-  center (`PROJECTS_PATH` + `~/.openhands` mounts). Verdict 2026-09-20
-  (docs/verification.md): stay on `:3000` until Canvas leaves beta —
-  then it becomes the multi-project answer and this section gets
-  rewritten with its LLM-profile proof.
+The **opencode runtime** (this repo's harness) runs the t1/t2/t3 agents
+above, spawned via the `subagent` tool with `omniroute/t*-*` models.
+Fast, cheap, file-scoped — this is where the 3-tier pattern executes.
+opencode `serve` (`:4096`) is the durable multi-project UI.
 
 ## Cost discipline
 
@@ -404,8 +390,8 @@ owning t2, one live `ack` probe per touched tier.
   plan + DONE-state to `docs/handoff.md` and a NEW t1 re-plans only
   the OPEN items. Resumable across sessions, reboots, machines.
 - **Watchdog auto-resume + human fallback ladder**: `healthcheck.*`
-  probes :20128/:3000/:4096/:8777 log-only; `--fix`/`-Fix` resumes via
-  `Start-AutoOSStack`. Ladder: OpenHands → opencode serve →
+  probes :20128/:4096/:8777 log-only; `--fix`/`-Fix` resumes via
+  `Start-AutoOSStack`. Ladder: opencode serve →
   Desktop → nvim+sidekick, all through :20128 with one client key.
 - **Next gaps**: `--fix` should also resume `opencode serve :4096`
   when down (currently only gateway + container); the web Router-tiers

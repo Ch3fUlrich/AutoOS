@@ -587,23 +587,6 @@
           "homepage": "https://opencode.ai/"
         },
         {
-          "id": "openhands",
-          "name": "OpenHands Agent Canvas",
-          "description": "Multi-agent orchestration canvas and UI for OpenHands",
-          "provider": "npm",
-          "package": "@openhands/agent-canvas",
-          "requires": [
-            "nodejs"
-          ],
-          "profiles": [
-            "workstation",
-            "ai-coding"
-          ],
-          "verify": "agent-canvas --version",
-          "postInstall": "setup_openhands_config",
-          "homepage": "https://github.com/All-Hands-AI/OpenHands"
-        },
-        {
           "id": "wsl-agent-home",
           "name": "WSL native agent home",
           "description": "CAO home on ext4, exports CAO_HOME_DIR",
@@ -891,24 +874,6 @@
           "postInstall": "setup_opencode_config",
           "homepage": "https://opencode.ai/",
           "notes": "V2 CLI. The legacy npm package opencode-ai (V1) cannot read the V2 providers config."
-        },
-        {
-          "id": "openhands-docker",
-          "name": "OpenHands Docker",
-          "description": "Autonomous coding agent — Docker app, OmniRoute-routed",
-          "provider": "custom",
-          "package": "openhands",
-          "requires": [
-            "docker"
-          ],
-          "postInstall": "install_openhands",
-          "profiles": [
-            "workstation",
-            "ai-coding"
-          ],
-          "verify": "docker image inspect docker.openhands.dev/openhands/openhands:latest",
-          "homepage": "https://www.all-hands.dev/",
-          "notes": "Start with ./configuration/start-stack.sh openhands; LLM profiles: configuration/openhands/config.toml."
         },
         {
           "id": "ai-stack-docker",

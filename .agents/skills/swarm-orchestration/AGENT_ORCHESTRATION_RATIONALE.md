@@ -250,7 +250,7 @@ from:
 - provider-specific checkpointing
 - provider-specific agent setup
 
-This keeps the workflow portable across Claude Code, Antigravity, Codex, OpenHands, DeepSeek-TUI, and custom orchestrators.
+This keeps the workflow portable across Claude Code, Antigravity, Codex, DeepSeek-TUI, and custom orchestrators.
 
 ## 15. Why the Final Documents Are Minimal
 
@@ -356,7 +356,6 @@ Those parts vary heavily across:
 - Claude Code
 - Antigravity
 - Codex
-- OpenHands
 - custom internal tools
 
 The scaffold instead defines stable orchestration primitives that survive provider changes:

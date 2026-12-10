@@ -362,9 +362,6 @@ SERVICES = [
     {"id": "opencode", "name": "opencode serve (web UI)", "port": 4096, "path": "/",
      "bind": "127.0.0.1", "auth": "HTTP Basic on /api/* (user opencode)",
      "unit": "autoos-opencode", "actions": ["start-opencode-serve"]},
-    {"id": "openhands", "name": "OpenHands", "port": 3000, "path": "/",
-     "bind": "0.0.0.0", "auth": "none - reach it only through the proxy",
-     "unit": None, "actions": ["start-openhands"]},
 ]
 
 # The only commands the page can run. `live: False` is safe without a
@@ -375,8 +372,6 @@ SERVICE_ACTIONS = {
                       "argv": ["bash", "configuration/omniroute/apply.sh", "--dry-run"]},
     "apply": {"label": "Apply router", "live": True,
               "argv": ["bash", "configuration/omniroute/apply.sh"]},
-    "start-openhands": {"label": "Start OpenHands", "live": True,
-                        "argv": ["bash", "configuration/start-stack.sh", "openhands"]},
     "start-opencode-serve": {"label": "Start opencode serve", "live": True,
                              "argv": ["bash", "configuration/start-stack.sh", "opencode-serve"]},
     "resume-stack": {"label": "Resume the stack", "live": True,

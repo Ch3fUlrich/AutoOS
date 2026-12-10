@@ -157,7 +157,7 @@ function Add-AutoOSGuardedProfileLine {
         $at = 0
         foreach ($u in $ast.UsingStatements) { $at = [Math]::Max($at, $u.Extent.EndOffset) }
         if ($ast.ParamBlock) { $at = [Math]::Max($at, $ast.ParamBlock.Extent.EndOffset) }
-        # Later prepends (notably OpenHands) must not displace the background guard.
+        # Later prepends must not displace the background guard.
         foreach ($statement in @($ast.EndBlock.Statements)) {
             if ($statement.Extent.Text.Contains('# AutoOS background-shell guard:')) { $at = [Math]::Max($at, $statement.Extent.EndOffset) }
         }

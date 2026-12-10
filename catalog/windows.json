@@ -458,23 +458,6 @@
           "homepage": "https://opencode.ai/"
         },
         {
-          "id": "openhands",
-          "name": "OpenHands Agent Canvas",
-          "description": "Multi-agent orchestration canvas and UI for OpenHands",
-          "provider": "npm",
-          "package": "@openhands/agent-canvas",
-          "requires": [
-            "nodejs"
-          ],
-          "profiles": [
-            "workstation",
-            "ai-coding"
-          ],
-          "verify": "agent-canvas --version",
-          "postInstall": "Set-AutoOSOpenHandsConfig",
-          "homepage": "https://github.com/All-Hands-AI/OpenHands"
-        },
-        {
           "id": "claude-desktop",
           "name": "Claude Desktop",
           "description": "Claude desktop application",
@@ -706,24 +689,6 @@
           ],
           "homepage": "https://qoder.com/download",
           "notes": "Desktop IDE (Windows 10+). No verify command: the app puts no confirmed CLI on PATH. MCP wiring lives on qodercli."
-        },
-        {
-          "id": "openhands-docker",
-          "name": "OpenHands Docker",
-          "description": "Autonomous coding agent — Docker app, OmniRoute-routed",
-          "provider": "custom",
-          "package": "openhands",
-          "requires": [
-            "docker"
-          ],
-          "postInstall": "Install-AutoOSOpenHands",
-          "profiles": [
-            "workstation",
-            "ai-coding"
-          ],
-          "verify": "docker image inspect docker.openhands.dev/openhands/openhands:latest",
-          "homepage": "https://www.all-hands.dev/",
-          "notes": "Start with .\\configuration\\start-stack.ps1 -App openhands; LLM profiles: configuration/openhands/config.toml."
         },
         {
           "id": "mcp-serena",
