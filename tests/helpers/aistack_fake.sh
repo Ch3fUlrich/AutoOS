@@ -105,7 +105,6 @@ container_of() {
     case "$1" in
         omniroute) echo autoos-omniroute ;;
         opencode)  echo autoos-opencode ;;
-        openhands) echo openhands-app ;;
     esac
 }
 
@@ -113,7 +112,6 @@ service_of() {
     case "$1" in
         autoos-omniroute) echo omniroute ;;
         autoos-opencode)  echo opencode ;;
-        openhands-app)    echo openhands ;;
     esac
 }
 
@@ -216,7 +214,7 @@ fake_docker() {
                     if [[ -d "$S/data/qoder-home" ]]; then echo present; else echo absent; fi >>"$S/qoder-home-at-up.log"
                     local svcs=()
                     for a in "$@"; do [[ "$a" == -* ]] || svcs+=("$a"); done
-                    (( ${#svcs[@]} )) || svcs=(omniroute opencode openhands)
+                    (( ${#svcs[@]} )) || svcs=(omniroute opencode)
                     for svc in "${svcs[@]}"; do
                         [[ -e "$S/fail-up-$svc" ]] && return 1
                         c="$(container_of "$svc")"
@@ -224,7 +222,7 @@ fake_docker() {
                     done ;;
                 stop)
                     local svcs=("$@")
-                    (( ${#svcs[@]} )) || svcs=(omniroute opencode openhands)
+                    (( ${#svcs[@]} )) || svcs=(omniroute opencode)
                     for svc in "${svcs[@]}"; do rm -f "$S/run-$(container_of "$svc")"; done ;;
                 start)
                     local a c
@@ -246,7 +244,7 @@ fake_docker() {
                         rm -f "$S/run-$c" "$S/compose-$c"
                     done ;;
                 down)
-                    for c in autoos-omniroute autoos-opencode openhands-app; do
+                    for c in autoos-omniroute autoos-opencode; do
                         [[ -e "$S/compose-$c" ]] && rm -f "$S/run-$c" "$S/compose-$c"
                     done ;;
             esac
@@ -278,7 +276,6 @@ fake_ss() {
     case "$port" in
         20128) unit=autoos-omniroute; c=autoos-omniroute ;;
         4096)  unit=autoos-opencode;  c=autoos-opencode ;;
-        3000)  unit=none;             c=openhands-app ;;
         *)     unit=none;             c=none ;;
     esac
     if [[ "$unit" != none && -e "$S/active-$unit" ]] || [[ "$c" != none && -e "$S/run-$c" ]]; then
@@ -353,7 +350,6 @@ fake_curl() {
         *:20128/v1/*)        up autoos-omniroute autoos-omniroute omniroute && code=401 ;;
         *:4096/api/*)        up autoos-opencode autoos-opencode opencode && code=401 ;;
         *:4096/*)            up autoos-opencode autoos-opencode opencode && code=200 ;;
-        *:3000/*)            up none openhands-app openhands && code=200 ;;
     esac
     (( want_code )) && printf '%s' "$code"
     if [[ "$code" == 000 ]]; then return 7; fi
@@ -392,17 +388,9 @@ fake_register() {
     return 0
 }
 
-# start-stack.sh openhands: the compose service while a migration runs, the
-# docker run container otherwise.
+# start-stack.sh stand-in: only records the call (ai-stack.sh no longer starts anything through it).
 fake_start_stack() {
     printf 'migrating=%s\n' "${AUTOOS_AI_STACK_MIGRATING:-0}" >>"$S/start-stack.log"
-    [[ "${1:-}" == openhands ]] || return 0
-    if [[ "${AUTOOS_AI_STACK_MIGRATING:-0}" == 1 ]]; then
-        [[ -e "$S/fail-up-openhands" ]] && return 1
-        : >"$S/run-openhands-app"; : >"$S/compose-openhands-app"
-    else
-        : >"$S/run-openhands-app"; : >"$S/exists-openhands-app"
-    fi
     return 0
 }
 

@@ -3360,25 +3360,6 @@ if it "svc: profile sync picks the gateway host per consumer"; then
         "http://host.docker.internal:20128/v1|http://127.0.0.1:20128/v1|http://host.docker.internal:20128/v1"
 fi
 
-# The image's entrypoint runs everything as root unless SANDBOX_USER_ID names
-# the host user (image default 0): ~/.openhands then fills with root-owned
-# files the host-side profile sync can no longer write. A missing host dir is
-# created by docker as root, so it must exist before `docker run`.
-if it "svc: start-stack openhands runs as the host user, survives reboots and is capped"; then
-    block="$(sed -n '/^    openhands)/,/^        ;;/p' configuration/start-stack.sh)"
-    ok=1
-    [[ "$block" == *'SANDBOX_USER_ID="$(id -u)"'* ]] || { ok=0; echo "no SANDBOX_USER_ID" >&2; }
-    [[ "$block" == *'mkdir -p "$HOME/.openhands"'* ]] || { ok=0; echo "dir not pre-created" >&2; }
-    [[ "$block" == *'--restart unless-stopped'* ]] || { ok=0; echo "not reboot-safe" >&2; }
-    [[ "$block" == *'docker run -d --rm'* ]] && { ok=0; echo "--rm defeats the restart policy" >&2; }
-    [[ "$block" == *'--memory'* ]] || { ok=0; echo "no memory cap" >&2; }
-    [[ "$block" == *'--consumer container'* ]] || { ok=0; echo "profile consumer not named" >&2; }
-    # Remote browsers need the sandbox URL pattern; opt-in, never a default.
-    [[ "$block" == *'OH_SANDBOX_CONTAINER_URL_PATTERN="$AUTOOS_OPENHANDS_SANDBOX_URL"'* ]] || { ok=0; echo "no sandbox URL passthrough" >&2; }
-    [[ "$block" == *'if [[ -n "${AUTOOS_OPENHANDS_SANDBOX_URL:-}" ]]'* ]] || { ok=0; echo "sandbox URL not opt-in" >&2; }
-    if (( ok )); then pass; else fail "OpenHands launch is not native-Linux safe"; fi
-fi
-
 # SDK-1.36 OpenHands keeps LLM profiles in its own settings store and never
 # reads profiles/*.json (measured 2026-09-24: /api/v1/settings/profiles was
 # empty with 16 files synced). The push saves them through the app's API.
@@ -3630,17 +3611,6 @@ if it "svc: profile push re-sends a profile whose key was rotated"; then
     if (( ok )); then pass; else fail "a rotated key never reaches the app"; fi
 fi
 
-# The push used to run as `... | grep -v skipped || true`, which swallowed a
-# failing sync (exit 2) under pipefail (review finding 2026-09-25).
-if it "svc: start-stack reports a failing profile push instead of hiding it"; then
-    block="$(sed -n '/^    openhands)/,/^        ;;/p' configuration/start-stack.sh)"
-    ok=1
-    [[ "$block" == *"skipped (up to date)\$' || true"* ]] && [[ "$block" != *"push_rc"* ]] && { ok=0; echo "push failure still swallowed" >&2; }
-    [[ "$block" == *'push_rc=$?'* ]] || { ok=0; echo "push exit code not kept" >&2; }
-    [[ "$block" == *'tier-profile push failed'* ]] || { ok=0; echo "no warning on a failed push" >&2; }
-    if (( ok )); then pass; else fail "a failed profile push is hidden"; fi
-fi
-
 if it "svc: profile push skips cleanly when no app answers"; then
     d="$(mktemp -d)"
     out="$(env AUTOOS_OMNIROUTE_KEY=sk-fake-profile-key python3 "$ROOT/tools/sync-openhands-profiles.py" \
@@ -3731,7 +3701,7 @@ fi
 
 if it "svc: docs/web-services.md lists every service port and no real host"; then
     ok=1
-    for p in 20128 4096 3000 4000 8777 8080 8090 9000 9001 9121 24282 8199; do
+    for p in 20128 4096 4000 8777 8080 8090 9000 9001 9121 24282 8199; do
         grep -q "| $p |" docs/web-services.md || { ok=0; echo "port $p missing" >&2; }
     done
     if grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' docs/web-services.md | grep -qvE '^(0\.0\.0\.0|127\.0\.0\.1)$'; then
@@ -4061,14 +4031,13 @@ if it "aistack: init twice: 0600 env files, the second run skips, user values su
     first="$(_aistack "$d" init)"
     second="$(_aistack "$d" init)"
     ok=1
-    for f in stack.env opencode.env openhands.env; do
+    for f in stack.env opencode.env; do
         [[ "$(stat -c %a "$d/cfg/$f")" == 600 ]] || { ok=0; echo "$f not 600" >&2; }
     done
     grep -q '^OPENCODE_PASSWORD=operator-chosen$' "$d/cfg/opencode.env" || { ok=0; echo "password overwritten" >&2; }
     grep -q '^MY_EXTRA=keep$' "$d/cfg/opencode.env" || { ok=0; echo "extra line lost" >&2; }
     grep -q '^# mine$' "$d/cfg/opencode.env" || { ok=0; echo "comment lost" >&2; }
     grep -q "^AUTOOS_OMNIROUTE_KEY='sk-test-client-key'$" "$d/cfg/opencode.env" || { ok=0; echo "client key not added" >&2; }
-    grep -q "^LLM_API_KEY='sk-test-client-key'$" "$d/cfg/openhands.env" || { ok=0; echo "openhands key missing" >&2; }
     compgen -G "$d/cfg/opencode.env.autoos-backup-*" >/dev/null || { ok=0; echo "no backup of the user's file" >&2; }
     grep -q "^AUTOOS_CODE_DIR='$d/code'$" "$d/cfg/stack.env" || { ok=0; echo "code dir not recorded" >&2; }
     [[ -d "$d/data/omniroute" && -d "$d/data/opencode-home" ]] || { ok=0; echo "data dirs missing" >&2; }
@@ -4437,17 +4406,14 @@ out = [
     "workstation" not in s.get("profiles", []),
     "docker" in s.get("requires", []),
     s.get("provider") == "custom" and s.get("postInstall") == "install_ai_stack",
-    # The host CLI stays: apply.sh manages the container through it. The
-    # docker run OpenHands (a :latest pull) is replaced by the compose one.
+    # The host CLI stays: apply.sh manages the container through it.
     "server" in comps["omniroute"]["profiles"],
-    "server" not in comps["openhands-docker"]["profiles"],
     "workstation" in comps["omniroute"]["profiles"],
-    "workstation" in comps["openhands-docker"]["profiles"],
 ]
 print(" ".join(str(x) for x in out))
 PY
 )"
-    assert_eq "$got" "True True True True True True True True"
+    assert_eq "$got" "True True True True True True"
 fi
 
 if it "aistack: installer announces the plan in dry run and detects the running stack"; then
@@ -4482,7 +4448,7 @@ if it "aistack: migrate without --yes is the announced plan and touches nothing"
 import sys
 out = sys.argv[1]
 steps = ["refuses", "stop the autoos-omniroute unit", "back up", "copy", "start the omniroute container",
-         "answers", "autoos-opencode", "openhands", "stack.active", "unregister autoos-omniroute"]
+         "answers", "autoos-opencode", "stack.active", "unregister autoos-omniroute"]
 pos = [out.find(s) for s in steps]
 if -1 in pos or pos != sorted(pos):
     print("plan order wrong:", list(zip(steps, pos)), file=sys.stderr)
@@ -4631,17 +4597,15 @@ if it "aistack: migrate refuses a second run once migrated and points at rollbac
     if (( ok )); then pass; else fail "migrate would overwrite newer container state"; fi
 fi
 
-if it "aistack: migrate disables the native units only after all three services answered"; then
+if it "aistack: migrate disables the native units only after both services answered"; then
     d="$(_aistack_sandbox)"
     _aistack_native "$d"
-    : >"$d/exists-openhands-app"; : >"$d/run-openhands-app"
     out="$(_aistack "$d" migrate --yes)" && rc=0 || rc=$?
     ok=1
     (( rc == 0 )) || { ok=0; echo "migrate failed: $out" >&2; }
     _aistack_seq "$d/events.log" "systemctl: --user stop autoos-omniroute.service" "docker: compose" "up -d --no-deps omniroute" \
-        "systemctl: --user stop autoos-opencode.service" "up -d --no-deps opencode" "docker: rm -f openhands-app" \
-        "start-stack: openhands" "register: --unregister --only autoos-omniroute,autoos-opencode" || ok=0
-    [[ "$(cat "$d/start-stack.log")" == *"migrating=1"* ]] || { ok=0; echo "openhands not started as the compose service" >&2; }
+        "systemctl: --user stop autoos-opencode.service" "up -d --no-deps opencode" \
+        "register: --unregister --only autoos-omniroute,autoos-opencode" || ok=0
     [[ -e "$d/cfg/stack.active" ]] || { ok=0; echo "no marker after a completed migrate" >&2; }
     [[ "$(cat "$d/data/omniroute/storage.sqlite")" == native-db ]] || { ok=0; echo "state not copied" >&2; }
     [[ "$(stat -c %a "$(compgen -G "$d/data/backups/omniroute-*.tar.gz" | head -n1)")" == 600 ]] || { ok=0; echo "backup not 0600" >&2; }
@@ -4668,29 +4632,6 @@ if it "aistack: an opencode failure during migrate hands the gateway back too"; 
     if (( ok )); then pass; else fail "a late failure leaves the gateway in docker"; fi
 fi
 
-if it "aistack: an openhands failure during migrate rolls the whole stack back to native"; then
-    d="$(_aistack_sandbox)"
-    _aistack_native "$d"
-    : >"$d/exists-openhands-app"; : >"$d/run-openhands-app"
-    : >"$d/fail-up-openhands"
-    out="$(_aistack "$d" migrate --yes)" && rc=0 || rc=$?
-    ok=1
-    (( rc != 0 )) || { ok=0; echo "migrate reported success" >&2; }
-    for s in omniroute opencode openhands; do
-        grep -q "rm -s -f $s" "$d/docker.log" || { ok=0; echo "$s container kept" >&2; }
-    done
-    for u in autoos-omniroute autoos-opencode; do
-        [[ -e "$d/active-$u" && -e "$d/unit-$u" ]] || { ok=0; echo "$u not handed back" >&2; }
-    done
-    # The docker run OpenHands it replaced is recreated (start-stack.sh, native mode).
-    _aistack_seq "$d/start-stack.log" "migrating=1" "migrating=0" || ok=0
-    [[ -e "$d/exists-openhands-app" ]] || { ok=0; echo "docker run openhands not recreated" >&2; }
-    grep -q -- '--unregister' "$d/register.log" 2>/dev/null && { ok=0; echo "a unit was unregistered" >&2; }
-    [[ -e "$d/cfg/stack.active" ]] && { ok=0; echo "marker written" >&2; }
-    rm -rf "$d"
-    if (( ok )); then pass; else fail "an openhands failure leaves a half-migrated host"; fi
-fi
-
 if it "aistack: up and migrate refuse a LAN bind unless the firewall unit runs or LAN is allowed"; then
     d="$(_aistack_sandbox)"
     mkdir -p "$d/cfg"; : >"$d/image-exists"
@@ -4705,7 +4646,7 @@ if it "aistack: up and migrate refuse a LAN bind unless the firewall unit runs o
     _aistack_reset
     : >"$d/active-coding-agents-fw"
     _aistack "$d" up >/dev/null || { ok=0; echo "refused although the firewall unit is active" >&2; }
-    grep -q 'up -d --no-deps omniroute opencode openhands' "$d/docker.log" || { ok=0; echo "not started with the firewall" >&2; }
+    grep -q 'up -d --no-deps omniroute opencode' "$d/docker.log" || { ok=0; echo "not started with the firewall" >&2; }
     _aistack_reset; rm -f "$d/active-coding-agents-fw"
     printf 'AUTOOS_STACK_ALLOW_LAN=1\n' >>"$d/cfg/stack.env"
     _aistack "$d" up >/dev/null || { ok=0; echo "explicit AUTOOS_STACK_ALLOW_LAN=1 refused" >&2; }
@@ -4754,9 +4695,8 @@ if it "aistack: init never writes a value with a line break into an env file"; t
     d="$(_aistack_sandbox)"
     out="$(_aistack "$d" AUTOOS_OMNIROUTE_KEY=$'sk-leak\nINJECTED=1' OMNIGRAPH_TOKEN=$'tok\rEVIL=1' init)"
     ok=1
-    grep -qsE '^(INJECTED|EVIL)=' "$d/cfg/opencode.env" "$d/cfg/openhands.env" && { ok=0; echo "a line break injected a key" >&2; }
+    grep -qsE '^(INJECTED|EVIL)=' "$d/cfg/opencode.env" && { ok=0; echo "a line break injected a key" >&2; }
     grep -qE '^(AUTOOS_OMNIROUTE_KEY|OMNIGRAPH_TOKEN)=' "$d/cfg/opencode.env" && { ok=0; echo "unsafe value written" >&2; }
-    grep -q '^LLM_API_KEY=' "$d/cfg/openhands.env" 2>/dev/null && { ok=0; echo "unsafe value written for openhands" >&2; }
     grep -q $'\r' "$d/cfg/opencode.env" && { ok=0; echo "carriage return written" >&2; }
     [[ "$out" == *"AUTOOS_OMNIROUTE_KEY"*"line break"* && "$out" == *"OMNIGRAPH_TOKEN"* ]] || { ok=0; echo "not warned: $out" >&2; }
     [[ "$out" == *"sk-leak"* || "$out" == *"tok"$'\r'* ]] && { ok=0; echo "printed the value" >&2; }
@@ -4811,7 +4751,7 @@ if it "aistack: migrate writes the marker before unregistering and drops it on a
     for u in autoos-omniroute autoos-opencode; do
         [[ -e "$d/active-$u" && -e "$d/unit-$u" ]] || { ok=0; echo "$u not handed back" >&2; }
     done
-    for s in omniroute opencode openhands; do
+    for s in omniroute opencode; do
         grep -q "rm -s -f $s" "$d/docker.log" || { ok=0; echo "$s container kept" >&2; }
     done
     rm -rf "$d"
@@ -5333,14 +5273,13 @@ fi
 # command line.
 _AISTACK_VERIFY_KEY="sk-verify-secret-0123456789abcdef"
 
-# _aistack_verify_sandbox <sandbox>: a migrated host (three healthy
+# _aistack_verify_sandbox <sandbox>: a migrated host (two healthy
 # containers, firewall unit up) plus what verify reads beyond the docker
-# stub: the OpenHands container's SANDBOX_VOLUMES and the curl stand-in with
+# stub: the curl stand-in with
 # an all-green route table.
 _aistack_verify_sandbox() {
     local d="$1"
     _aistack_migrated "$d"
-    printf 'SANDBOX_VOLUMES=%s:%s:rw\n' "$d/code" "$d/code" >"$d/env-openhands-app"
     printf '%s' "$_AISTACK_VERIFY_KEY" >"$d/curl-key"
     cat >"$d/bin/verify-curl" <<'STUB'
 #!/usr/bin/env bash
@@ -5428,16 +5367,15 @@ if it "aistack: verify all green exits 0 and the summary says 0 failed"; then
         AUTOOS_VERIFY_PUBLIC_URLS="http://127.0.0.1:18081/ http://127.0.0.1:18082/" verify)" && rc=0 || rc=$?
     ok=1
     (( rc == 0 )) || { ok=0; echo "exit $rc, not 0" >&2; }
-    grep -qx 'verify: 11 ok, 0 failed, 2 skipped' <<<"$out" || { ok=0; echo "summary: $(tail -n1 <<<"$out")" >&2; }
+    grep -qx 'verify: 9 ok, 0 failed, 2 skipped' <<<"$out" || { ok=0; echo "summary: $(tail -n1 <<<"$out")" >&2; }
     grep -q '^  FAIL' <<<"$out" && { ok=0; echo "a FAIL line on a healthy stack" >&2; }
-    for name in 'container autoos-omniroute' 'container autoos-opencode' 'container openhands-app' \
+    for name in 'container autoos-omniroute' 'container autoos-opencode' \
                 'keyless /v1/models refused on :20128' 'keyless /api/session refused on :4096' \
                 'combo l2-worker-free-only' 'combo l2-worker-clean' \
                 'public URL http://127.0.0.1:18081/' 'public URL http://127.0.0.1:18082/'; do
         grep -qx "  ok    $name" <<<"$out" || { ok=0; echo "no ok line for: $name" >&2; }
     done
     grep -qE '^  ok    code dir .* visible in autoos-opencode$' <<<"$out" || { ok=0; echo "no ok for the opencode code dir" >&2; }
-    grep -qE '^  ok    code dir .* in openhands-app SANDBOX_VOLUMES$' <<<"$out" || { ok=0; echo "no ok for the sandbox volumes" >&2; }
     grep -q '^  skip  healthcheck - ' <<<"$out" || { ok=0; echo "the healthcheck skip is not reported" >&2; }
     rm -rf "$d"
     if (( ok )); then pass; else fail "verify is not green on a healthy stack"; fi
@@ -5467,7 +5405,7 @@ if it "aistack: verify FAILs a container that is not running or not healthy"; th
         case "$mode" in
             stopped)   rm -f "$d/run-autoos-opencode"; want='container autoos-opencode - exited' ;;
             unhealthy) : >"$d/unhealthy-omniroute"; want='container autoos-omniroute - running \(unhealthy\)' ;;
-            missing)   rm -f "$d/run-openhands-app" "$d/compose-openhands-app"; want='container openhands-app - no container' ;;
+            missing)   rm -f "$d/run-autoos-opencode" "$d/compose-autoos-opencode"; want='container autoos-opencode - no container' ;;
         esac
         out="$(_aistack_verify "$d" verify)" && rc=0 || rc=$?
         (( rc == 1 )) || { ok=0; echo "$mode: exit $rc, not 1" >&2; }
@@ -5598,7 +5536,7 @@ if it "aistack: verify public URLs: skipped when unset, FAIL only for the one th
     if (( ok )); then pass; else fail "public URL checks misbehave"; fi
 fi
 
-if it "aistack: verify checks the code dir in opencode and in the OpenHands sandbox volumes"; then
+if it "aistack: verify checks the code dir in opencode"; then
     ok=1
     d="$(_aistack_sandbox)"
     _aistack_verify_sandbox "$d"
@@ -5606,26 +5544,12 @@ if it "aistack: verify checks the code dir in opencode and in the OpenHands sand
     out="$(_aistack_verify "$d" verify)" && rc=0 || rc=$?
     (( rc == 1 )) || { ok=0; echo "opencode without the tree: exit $rc, not 1" >&2; }
     grep -qE '^  FAIL  code dir .* visible in autoos-opencode - ' <<<"$out" || { ok=0; echo "opencode: no FAIL" >&2; }
-    grep -qE '^  ok    code dir .* in openhands-app SANDBOX_VOLUMES$' <<<"$out" || { ok=0; echo "opencode case: openhands should stay ok" >&2; }
     rm -f "$d/nocode-autoos-opencode"
-    # A volume list where the tree is one of several entries passes ...
-    printf 'SANDBOX_VOLUMES=/elsewhere:/elsewhere:ro,%s:%s:rw\n' "$d/code" "$d/code" >"$d/env-openhands-app"
-    out="$(_aistack_verify "$d" verify)" && rc=0 || rc=$?
-    (( rc == 0 )) || { ok=0; echo "several volumes: exit $rc, not 0" >&2; }
-    # ... one without it, or an unset value, does not.
-    for vols in 'SANDBOX_VOLUMES=/elsewhere:/elsewhere:rw' 'SANDBOX_VOLUMES=' 'LLM_MODEL=x'; do
-        printf '%s\n' "$vols" >"$d/env-openhands-app"
-        out="$(_aistack_verify "$d" verify)" && rc=0 || rc=$?
-        (( rc == 1 )) || { ok=0; echo "$vols: exit $rc, not 1" >&2; }
-        grep -qE '^  FAIL  code dir .* in openhands-app SANDBOX_VOLUMES - ' <<<"$out" || { ok=0; echo "$vols: no FAIL" >&2; }
-    done
     # The directory is AUTOOS_CODE_DIR - the variable compose reads - from the
     # environment first, stack.env next; nothing is hard-coded.
-    printf 'SANDBOX_VOLUMES=%s:%s:rw\n' "$d/other" "$d/other" >"$d/env-openhands-app"
     out="$(_aistack_verify "$d" AUTOOS_CODE_DIR="$d/other" verify)" && rc=0 || rc=$?
     (( rc == 0 )) || { ok=0; echo "env AUTOOS_CODE_DIR: exit $rc, not 0" >&2; }
     grep -qF "exec autoos-opencode test -d $d/other" "$d/docker.log" || { ok=0; echo "env: the exec did not use AUTOOS_CODE_DIR" >&2; }
-    printf 'SANDBOX_VOLUMES=%s:%s:rw\n' "$d/fromfile" "$d/fromfile" >"$d/env-openhands-app"
     printf "AUTOOS_CODE_DIR='%s'\n" "$d/fromfile" >>"$d/cfg/stack.env"
     out="$(_aistack_verify "$d" AUTOOS_CODE_DIR= verify)" && rc=0 || rc=$?
     (( rc == 0 )) || { ok=0; echo "stack.env AUTOOS_CODE_DIR: exit $rc, not 0" >&2; }
@@ -5691,7 +5615,7 @@ if it "aistack: verify prints the public URL as the app normalizes it, skips it 
     if (( ok )); then pass; else fail "the public URL line of verify misbehaves"; fi
 fi
 
-if it "aistack: verify follows the compose profiles: a disabled openhands is skipped, an enabled one is checked"; then
+if it "aistack: verify follows the compose profiles: a disabled opencode is skipped, an enabled one is checked"; then
     ok=1
     for style in inline block; do
         d="$(_aistack_sandbox)"
@@ -5701,19 +5625,19 @@ if it "aistack: verify follows the compose profiles: a disabled openhands is ski
         cp "$AISTACK/ai-stack.sh" "$AISTACK/opencode.Dockerfile" "$t/docker/ai-stack/"
         cp "$ROOT/configuration/env-file.sh" "$ROOT/configuration/opencode-bind.py" "$t/"
         if [[ "$style" == inline ]]; then
-            sed 's/^    container_name: openhands-app$/&\n    profiles: ["extras", "openhands"]/' "$AISTACK/compose.yml" >"$t/docker/ai-stack/compose.yml"
+            sed 's/^    container_name: autoos-opencode$/&\n    profiles: ["extras", "oc"]/' "$AISTACK/compose.yml" >"$t/docker/ai-stack/compose.yml"
         else
-            sed 's/^    container_name: openhands-app$/&\n    profiles:\n      - extras\n      - openhands/' "$AISTACK/compose.yml" >"$t/docker/ai-stack/compose.yml"
+            sed 's/^    container_name: autoos-opencode$/&\n    profiles:\n      - extras\n      - oc/' "$AISTACK/compose.yml" >"$t/docker/ai-stack/compose.yml"
         fi
         grep -q 'profiles:' "$t/docker/ai-stack/compose.yml" || { ok=0; echo "$style: the fixture has no profiles" >&2; }
         out="$(_AISTACK_SH="$t/docker/ai-stack/ai-stack.sh" _aistack_verify "$d" verify)" && rc=0 || rc=$?
         (( rc == 0 )) || { ok=0; echo "$style, profile off: exit $rc, not 0" >&2; }
-        grep -q 'container openhands-app' <<<"$out" && { ok=0; echo "$style, profile off: openhands-app is still checked" >&2; }
-        grep -q '^  skip  code dir .*openhands' <<<"$out" || { ok=0; echo "$style, profile off: no skip for the sandbox volumes" >&2; }
-        grep -q 'openhands-app' "$d/docker.log" && { ok=0; echo "$style, profile off: docker was asked about openhands-app" >&2; }
-        out="$(_AISTACK_SH="$t/docker/ai-stack/ai-stack.sh" _aistack_verify "$d" COMPOSE_PROFILES=openhands verify)" && rc=0 || rc=$?
+        grep -q 'container autoos-opencode' <<<"$out" && { ok=0; echo "$style, profile off: autoos-opencode is still checked" >&2; }
+        grep -q '^  skip  code dir .*opencode' <<<"$out" || { ok=0; echo "$style, profile off: no skip for the code dir" >&2; }
+        grep -q 'autoos-opencode' "$d/docker.log" && { ok=0; echo "$style, profile off: docker was asked about autoos-opencode" >&2; }
+        out="$(_AISTACK_SH="$t/docker/ai-stack/ai-stack.sh" _aistack_verify "$d" COMPOSE_PROFILES=oc verify)" && rc=0 || rc=$?
         (( rc == 0 )) || { ok=0; echo "$style, profile on: exit $rc, not 0" >&2; }
-        grep -qx '  ok    container openhands-app' <<<"$out" || { ok=0; echo "$style, profile on: openhands-app not checked" >&2; }
+        grep -qx '  ok    container autoos-opencode' <<<"$out" || { ok=0; echo "$style, profile on: autoos-opencode not checked" >&2; }
         rm -rf "$d"
     done
     if (( ok )); then pass; else fail "compose profiles are not honoured"; fi

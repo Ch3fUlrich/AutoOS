@@ -62,7 +62,7 @@ def main(path):
     text = open(path, encoding="utf-8").read()
     svc = services(text)
     bad = []
-    for want in ("omniroute", "opencode", "openhands"):
+    for want in ("omniroute", "opencode"):
         if want not in svc:
             bad.append("missing service " + want)
     for name, body in svc.items():
@@ -96,15 +96,17 @@ def main(path):
         # Secrets only through env_file; nothing that looks like a key inline.
         if re.search(r"(sk-[A-Za-z0-9]{8,}|PASSWORD=\S|_KEY: ['\"]?[A-Za-z0-9]{12,})", body):
             bad.append(name + ": inline secret")
-    om, oc, oh = svc.get("omniroute", ""), svc.get("opencode", ""), svc.get("openhands", "")
+    om, oc = svc.get("omniroute", ""), svc.get("opencode", "")
+    if "openhands" in svc:
+        bad.append("openhands: service removed from the stack")
     # opencode's exposure (incident D-2542): its OWN publish variable, loopback
     # by default. The root UI answers without a password, so :4096 must never
     # ride AUTOOS_STACK_BIND and never default to a wildcard - AUTOOS_STACK_BIND
-    # keeps owning :20128 and :3000 alone.
+    # keeps owning :20128 alone.
     want_oc_port = '"${AUTOOS_OPENCODE_PUBLISH_IP:-127.0.0.1}:4096:4096"'
     if want_oc_port not in oc:
         bad.append("opencode: the port must be %s" % want_oc_port)
-    for peer, peer_port in (("omniroute", "20128"), ("openhands", "3000")):
+    for peer, peer_port in (("omniroute", "20128"),):
         want = '"${AUTOOS_STACK_BIND:-0.0.0.0}:%s:%s"' % (peer_port, peer_port)
         if want not in svc.get(peer, ""):
             bad.append("%s: the port must keep %s" % (peer, want))
@@ -169,20 +171,10 @@ def main(path):
         if name != "omniroute" and re.search(r"PUBLIC_URL|PUBLIC_BASE_URL|NEXT_PUBLIC_BASE_URL", body):
             bad.append(name + ": the public URL belongs to the gateway only")
     if "docker.sock" in om or "docker.sock" in oc:
-        bad.append("only openhands may mount the docker socket")
+        bad.append("no service may mount the docker socket")
     code = "${AUTOOS_CODE_DIR:?"
     if not re.search(r"- \$\{AUTOOS_CODE_DIR:\?[^}]*\}:\$\{AUTOOS_CODE_DIR\}:rw", oc):
         bad.append("opencode: the code dir must be mounted at the same path")
-    if "SANDBOX_VOLUMES: " + code not in oh or ":${AUTOOS_CODE_DIR}:rw" not in oh:
-        bad.append("openhands: SANDBOX_VOLUMES must mount the code dir at the same path")
-    caps = re.search(r"^    cap_add:\n((?:      - \S+\n?)+)", oh, re.M)
-    allowed = {"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID"}
-    if caps:
-        got = set(re.findall(r"- (\S+)", caps.group(1)))
-        if not got <= allowed:
-            bad.append("openhands: unexpected capabilities %s" % sorted(got - allowed))
-    if "http://omniroute:20128/v1" not in oh:
-        bad.append("openhands: must reach the gateway by name")
     for line in bad:
         print(line)
     return 1 if bad else 0

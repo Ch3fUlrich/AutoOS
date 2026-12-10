@@ -33,9 +33,9 @@ address - `AUTOOS_OPENCODE_PUBLISH_IP` for the docker stack,
 `AUTOOS_OPENCODE_HOST` for the native wrapper. A wildcard (`0.0.0.0`, `::`,
 `*`) is refused by the preflight, never merely warned about.
 
-On a **server** the gateway, opencode serve and OpenHands run as one hardened
+On a **server** the gateway and opencode serve run as one hardened
 compose stack instead (same ports, same auth, containers `autoos-omniroute`,
-`autoos-opencode`, `openhands-app`): [Server profile: the AI stack in Docker](#server-profile-the-ai-stack-in-docker).
+`autoos-opencode`): [Server profile: the AI stack in Docker](#server-profile-the-ai-stack-in-docker).
 The table below describes the native (workstation) layout.
 
 ## At a glance
@@ -44,7 +44,6 @@ The table below describes the native (workstation) layout.
 |---|---|---|---|---|---|---|
 | OmniRoute gateway + dashboard | 20128 | `0.0.0.0` | `/v1/*`: client key (`REQUIRE_API_KEY=true`); dashboard + `/api/*`: login session | `omniroute.<domain>` | unit `autoos-omniroute` / `omniroute --no-open --port 20128` | `GET /api/health` → 200 |
 | opencode serve (web UI + API) | 4096 | `127.0.0.1` by default; an explicitly named address (`AUTOOS_OPENCODE_HOST` native, `AUTOOS_OPENCODE_PUBLISH_IP` docker), never a wildcard | HTTP Basic on `/api/*`, user `opencode`, password from `OPENCODE_PASSWORD` / `OPENCODE_SERVER_PASSWORD` (the same source: `configuration/api-keys.yml` → `opencode_password`; derived copies `~/.config/autoos/ai-stack/opencode.env` for docker and `~/.config/autoos/opencode-serve.password` for native - [logins table](#logins-and-secrets)) | `opencode.<domain>` (needs the named address above) | unit `autoos-opencode` / `configuration/start-stack.sh opencode-serve` | `GET /` → 200; `GET /api/session` → 401 without the password |
-| OpenHands (docker app) | 3000 | `0.0.0.0` | **none** | `openhands.<domain>` | `configuration/start-stack.sh openhands` (container `--restart unless-stopped`) | `GET /` → 200 |
 | LiteLLM fallback proxy | 4000 | `127.0.0.1` | `LITELLM_MASTER_KEY` | not proxied - local fallback only; clients use the gateway | unit `autoos-litellm` / `configuration/litellm/start-litellm.sh` | `GET /` → 200 |
 | AutoOS browser UI | 8777 | `127.0.0.1` (default) | per-run token in the URL | not proxied - an installer with root-level effects; reach it over SSH or the tailnet (`--bind`) | `./setup.sh --serve` | `GET /api/ping?token=…` → 200 |
 | Omnigraph server | 8080 | `0.0.0.0` | bearer token (`OMNIGRAPH_TOKEN`) | not proxied - agent memory API, LAN clients only | docker compose (omnigraph stack) | `GET /healthz` → 200; `/graphs` → 401 without the token |
@@ -62,16 +61,15 @@ Nothing secret is in a tracked file; the real values are git-ignored.
 
 | Login / secret | Protects | File | Key | How to change | Restart / apply after |
 |---|---|---|---|---|---|
-| Authelia browser login (admins group + 2FA) for `omniroute`/`opencode`/`openhands` `<domain>`s | SSO gate at the reverse proxy | `secrets-generated/auth_users_database.yml` (server repo, not this one); rules in `server/manage/auth/authelia/configuration.yml` | argon2id hashes via `server/manage/auth/authelia/gen-user-hashes.sh` | edit the users file with a new hash (server repo) | Authelia Semaphore template |
+| Authelia browser login (admins group + 2FA) for `omniroute`/`opencode` `<domain>`s | SSO gate at the reverse proxy | `secrets-generated/auth_users_database.yml` (server repo, not this one); rules in `server/manage/auth/authelia/configuration.yml` | argon2id hashes via `server/manage/auth/authelia/gen-user-hashes.sh` | edit the users file with a new hash (server repo) | Authelia Semaphore template |
 | opencode serve Basic auth (user `opencode`) | `/api/*` on :4096 | source: `configuration/api-keys.yml` → `opencode_password`; derived copies written by `ai-stack.sh init`: `~/.config/autoos/ai-stack/opencode.env` `OPENCODE_PASSWORD` (docker) and `~/.config/autoos/opencode-serve.password` (0600, native). `init` updates a copy older than `api-keys.yml` (backup first), leaves a newer copy and warns about it; a missing yml key is migrated once from the password file, else from `opencode.env`, else a new random value | `opencode_password` (yml) → `OPENCODE_PASSWORD` + `OPENCODE_SERVER_PASSWORD` (env: one value under both names) | edit `configuration/api-keys.yml` → `opencode_password`, or the **Logins and keys** card in the browser UI (`./setup.sh --serve`) | docker: `ai-stack.sh opencode-rotate` (init, recreate opencode, POST the edge webhook so the edge pulls the new password); native: `systemctl --user restart autoos-opencode`; Windows: `.\configuration\start-stack.ps1 -App opencode-serve` |
 | Edge copy of the opencode credential (`OPENCODE_BASIC_B64`) | `opencode.<domain>` at the edge proxy (injected as Basic after the SSO gate) | held only on the edge (the proxy's own secrets file, managed by the edge admin; never in this repo) | base64 of `opencode:<opencode_password>` | never by hand: `ai-stack.sh opencode-rotate` POSTs the edge webhook; the edge's Semaphore template pulls `OPENCODE_PASSWORD` from `opencode.env`, rebuilds the value and reloads the proxy only if it changed | the template run (its task result is the check - a wrong webhook token also gets 2xx) |
 | Edge webhook token | the webhook that starts that template | `configuration/api-keys.yml` → `semaphore_edge_webhook_url`, `semaphore_edge_webhook_header` (name), `semaphore_edge_webhook_token` (value) | from the edge admin | edit `api-keys.yml` | none (read on each `opencode-rotate`) |
 | OmniRoute dashboard password | dashboard + `/api/*` on :20128 | dashboard DB in `~/.local/share/autoos/ai-stack/omniroute/` (docker) or `~/.omniroute/` (native); `INITIAL_PASSWORD` in the `.env` there seeds only the first start | dashboard session cookie | dashboard → Settings → change password | immediate |
-| OmniRoute client API key (`REQUIRE_API_KEY=true`) | `/v1/*` on :20128 (every model/chat call) | source: `configuration/api-keys.yml` → `omniroute` (dashboard → API keys → Create API Key); consumers: `~/.config/autoos/ai-stack/opencode.env` `AUTOOS_OMNIROUTE_KEY`, `~/.config/autoos/ai-stack/openhands.env` `LLM_API_KEY`, `~/.config/autoos/ai-stack/client.key` (standby router, 0600) | bearer `sk-…` | dashboard → API keys; re-read by `ai-stack.sh init` (opencode.env, openhands.env) and `ensure_client_key_file` (client.key, on every `failover on`) | `configuration/omniroute/apply.sh` (registers the new key) |
+| OmniRoute client API key (`REQUIRE_API_KEY=true`) | `/v1/*` on :20128 (every model/chat call) | source: `configuration/api-keys.yml` → `omniroute` (dashboard → API keys → Create API Key); consumers: `~/.config/autoos/ai-stack/opencode.env` `AUTOOS_OMNIROUTE_KEY`, `~/.config/autoos/ai-stack/client.key` (standby router, 0600) | bearer `sk-…` | dashboard → API keys; re-read by `ai-stack.sh init` (opencode.env) and `ensure_client_key_file` (client.key, on every `failover on`) | `configuration/omniroute/apply.sh` (registers the new key) |
 | OmniRoute management token | management routes (`/api/providers`, `/api/combos`, `/api/resilience`) | `~/.config/autoos/ai-stack/manage.key` (0600, `ai-stack.sh ensure_manage_key`) - what **`apply.sh` reads**, after `$OMNIROUTE_API_KEY` (`apply.sh` :189-201). `configuration/api-keys.yml` → `omniroute_management` is *not* read by `apply.sh`; it is optional and remote-only, per its comment in `configuration/api-keys.example.yml` | `oma_live_…` with scope `manage` | dashboard → API keys → new key with scope `manage`; save it to `manage.key` (or export `OMNIROUTE_API_KEY`) | immediate - `apply.sh` re-reads `manage.key` / the env var on each run; a `omniroute_management` yml value has no effect on `apply.sh` |
 | Provider API keys (groq, google_ai_studio, mistral, …, free_ai, zen, qoder_pat) | upstream model APIs | `configuration/api-keys.yml` (template `api-keys.example.yml`); where to get each: [docs/api-keys.md](api-keys.md) | provider-specific | edit `api-keys.yml` | `configuration/omniroute/apply.sh` (registers them); LiteLLM copy: `python3 tools/mirror-litellm-env.py` → `configuration/litellm/.env`; restart litellm if it runs |
 | LiteLLM master key | LiteLLM proxy on :4000 | `configuration/litellm/.env` → `LITELLM_MASTER_KEY`; override: `AUTOOS_LITELLM_MASTER_KEY_FILE` points at a single-line file (the standby router uses this with `client.key` during failover) | any local secret | edit `.env` (or the override file) | `systemctl --user restart autoos-litellm` (or the standby picks it up on the next `failover on`) |
-| OpenHands | no own login (Authelia only) | `~/.config/autoos/ai-stack/openhands.env` → `LLM_API_KEY` (set to the OmniRoute client key by `ai-stack.sh init`) | same as OmniRoute client key | change the OmniRoute client key (row above); `init` re-copies it | `ai-stack.sh up openhands` or `start-stack.sh openhands` |
 | Omnigraph token | Omnigraph server on :8080 | `~/.autoos-omnigraph.env` → `OMNIGRAPH_TOKEN` (outside the repo); `ai-stack.sh` :54 copies it into `opencode.env` during `init` | bearer token | issue a new token at the graph server; update `~/.autoos-omnigraph.env` | restart the docker compose omnigraph stack; opencode picks it up on next start |
 | AutoOS browser UI (`setup.sh --serve`) | the installer's HTTP API on :8777 | printed in the URL; new every run | one-time random token | re-run `./setup.sh --serve` | immediate (each run is a new token) |
 
@@ -169,44 +167,6 @@ Other secrets not in the table: `STORAGE_ENCRYPTION_KEY` in OmniRoute's own data
   `opencode.jsonc` by `setup_opencode_config`); keys are `{env:…}` references
   the wrapper exports.
 
-### OpenHands (:3000)
-
-- The docker app (`docker.openhands.dev/openhands/openhands`), started with
-  `SANDBOX_USER_ID=$(id -u)` so `~/.openhands` stays the user's, a memory cap
-  (`AUTOOS_OPENHANDS_MEMORY`, default 2g) and `--restart unless-stopped`.
-  Each conversation starts an `agent-server` sandbox container on a random
-  host port; the app reaches it itself, the proxy never needs to.
-- **No login of its own.** Anyone who reaches `:3000` can run commands with
-  the docker socket - root-equivalent on the host. Publish it only behind
-  the SSO proxy and restrict the port at the host firewall to the proxy's
-  address (operator step, needs sudo).
-- **Websockets**: `/socket.io/` on the app. The conversation itself runs
-  over the **sandbox's** own API and websocket (`/api/conversations/…`,
-  `/sockets/events/<id>`), and the UI hands the browser that sandbox's URL:
-  `http://localhost:<random port>` by default, which only works in a browser
-  on this host. For a remote browser, set `AUTOOS_OPENHANDS_SANDBOX_URL` to a
-  pattern with `{port}` that the proxy maps back to `<coding-host>:{port}`
-  (for example `https://openhands.<domain>/sbx/{port}`, with the proxy
-  stripping `/sbx/<port>`), plus `AUTOOS_OPENHANDS_WEB_HOST=openhands.<domain>`
-  for CORS, then recreate the container (`docker rm -f openhands-app`,
-  `start-stack.sh openhands`). Sandbox ports are published on all interfaces
-  and guarded by a per-sandbox session key (`X-Session-API-Key`); an
-  unauthenticated call gets 401.
-- Tier profiles live in the app's own settings store (it does not read
-  `~/.openhands/profiles/*.json`); `start-stack.sh openhands` pushes them
-  through `/api/v1/settings/profiles` (`tools/sync-openhands-profiles.py
-  --push-url`). The app keeps at most 10, filled in
-  `configuration/openhands/tier-profiles.json` order: the push deletes the
-  profiles it owns that the spec no longer lists, and removes the
-  lowest-ranked of them to make room for a higher-ranked tier. It owns only
-  what it recorded pushing (`~/.openhands/profiles/.autoos-pushed.json`)
-  plus the spec's `retired_ids` - a profile you made is never deleted,
-  whatever its name (`omniroute-personal` included), nor is the active one;
-  and nothing is deleted when the app does not say which profile is active.
-- On a native Linux host the `litellm-*` profiles cannot reach LiteLLM: it
-  binds `127.0.0.1`, which a container cannot reach through
-  `host.docker.internal`. The `omniroute-*` profiles work.
-
 ### LiteLLM (:4000)
 
 - Loopback only, on purpose: OmniRoute is the gateway the phone and the
@@ -266,16 +226,15 @@ separate and untouched: the standby runs from its own state dir
 |---|---|---|---|---|
 | `omniroute.<domain>` | `<coding-host>:20128` | `/live-ws`, `/v1/*` (SSE + Responses websocket) | `/v1/*` only - API clients cannot do an SSO login; the client key guards it | `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` |
 | `opencode.<domain>` | `<coding-host>:4096` | `/api/event` (SSE, no buffering), `/api/pty/*` (websocket) | nothing | strip the client's `Authorization` **before** the SSO gate (`request_header -Authorization`, then `import authelia` / `forward_auth`), then set the app's Basic credentials **after** it (`header_up Authorization "Basic <base64 opencode:password>"`; the value exists only in the proxy's live config, never in git). The strip is required: Authelia's forward-auth evaluates a request's `Authorization: Basic` before its session cookie, and the opencode web app sends Basic from its stored server password - without the strip that becomes a 401 and the browser's login dialog after some minutes. |
-| `openhands.<domain>` | `<coding-host>:3000` | `/socket.io/*`; plus `/sbx/<port>/*` → `<coding-host>:<port>` (sandbox API + `/sockets/*` websockets) when `AUTOOS_OPENHANDS_SANDBOX_URL` uses that pattern | nothing - the app has no login | `Host`, `X-Forwarded-Proto`; keep `X-Session-API-Key` |
 
 Every service above is listed in the web UI's router card (live up/down,
 bind, auth) with its start action: [web-ui.md](web-ui.md).
 
 ## Server profile: the AI stack in Docker
 
-On a server, AutoOS runs the three LAN-facing AI services as one hardened
-compose stack instead of host processes: the OmniRoute gateway (`:20128`),
-`opencode serve` (`:4096`) and OpenHands (`:3000`). The workstation profile
+On a server, AutoOS runs the two LAN-facing AI services as one hardened
+compose stack instead of host processes: the OmniRoute gateway (`:20128`) and
+`opencode serve` (`:4096`). The workstation profile
 keeps the native installs (the sections above).
 
 Files: [`configuration/docker/ai-stack/`](../configuration/docker/ai-stack/) -
@@ -289,9 +248,8 @@ pre-ticked in `server`, requires `docker`.
 - **One firewall mechanism.** The host firewall's `DOCKER-USER` rule drops new
   LAN connections to docker-published ports except from the reverse proxy.
   Host processes are not covered by it; containers are. Moving the gateway and
-  opencode into docker puts all three published names behind the same rule
-  (the Server repo's firewall playbook lists `4096` and `20128` next to
-  `3000`).
+  opencode into docker puts all published names behind the same rule
+  (the Server repo's firewall playbook lists `4096` and `20128`).
 - **Pinned, reproducible services.** Images are pinned by digest; an upstream
   retag cannot change the gateway underneath the encrypted credentials.
 - **Limits the host enforces.** Memory, process count and capabilities are
@@ -303,14 +261,12 @@ pre-ticked in `server`, requires `docker`.
 |---|---|---|---|---|---|
 | `omniroute` | local `autoos/omniroute:3.8.50-autoos5` (FROM `diegosouzapw/omniroute:3.8.50@sha256:085c…`; autoos5 = + U2 Vertex turn-shape patch, applied at build time and counted by `tools/vertex-patch-gate.py`; autoos4 shipped the v2 guard, autoos3 the v1 guard; the v3 guard splits a mixed tool/text user turn into user/model/user and then pops the trailing model run — see `configuration/omniroute/vertex-trailing-turn-README.md`) | `autoos-omniroute` | host uid:gid | `${AUTOOS_STACK_BIND}:20128` | `~/.local/share/autoos/ai-stack/omniroute` -> `/app/data` |
 | `opencode` | local `autoos/opencode:2.0.16-autoos1` (FROM `ghcr.io/anomalyco/opencode:2.0.16@sha256:1644…`) | `autoos-opencode` | host uid:gid | `${AUTOOS_OPENCODE_PUBLISH_IP:-127.0.0.1}:4096` | `…/ai-stack/opencode-home` -> `/home/<service-user>`; the code tree at the same path |
-| `openhands` | `docker.openhands.dev/openhands/openhands@sha256:17d0…` | `openhands-app` | root entrypoint -> `enduser` (host uid) | `${AUTOOS_STACK_BIND}:3000` | `~/.openhands` -> `/.openhands` |
 
-All three sit on the network `autoos-ai`, so OpenHands and opencode reach the
+Both sit on the network `autoos-ai`, so opencode reaches the
 gateway as `http://omniroute:20128/v1`. The code tree (`AUTOOS_CODE_DIR`, the
 main checkout's parent, e.g. `~/code`) is mounted **at the same path** in
-opencode and, through `SANDBOX_VOLUMES=<code>:<code>:rw`, in every OpenHands
-sandbox: an absolute path in a prompt, a session or a worktree means the same
-file for opencode, OpenHands, the serena container and the host CLIs.
+opencode: an absolute path in a prompt, a session or a worktree means the same
+file for opencode, the serena container and the host CLIs.
 
 #### Why each hardening flag
 
@@ -319,8 +275,7 @@ file for opencode, OpenHands, the serena container and the host CLIs.
 | image `@sha256:` digest (the `FROM` of the two local layers) | all | a tag can move; the gateway holds encrypted credentials and a changed schema must be a deliberate bump |
 | `restart: unless-stopped` | all | docker resumes the stack at boot; a hand `docker stop` sticks |
 | `security_opt: no-new-privileges:true` | all | no setuid binary inside can raise privileges |
-| `cap_drop: [ALL]` | all | none of the three needs a capability to serve HTTP |
-| `cap_add: CHOWN DAC_OVERRIDE FOWNER SETUID SETGID` | openhands | measured: its entrypoint must start as root to `useradd` the sandbox user with the host uid and `su` to it; nothing else was needed |
+| `cap_drop: [ALL]` | all | none of them needs a capability to serve HTTP |
 | `user: ${AUTOOS_UID}:${AUTOOS_GID}` | omniroute, opencode | data dirs stay owned by the operator (backup, rollback, `ls` without sudo); files opencode writes in the code tree are the operator's |
 | `read_only: true` + `tmpfs: /tmp` | omniroute, opencode | measured: both run with a read-only root; only their data volume and `/tmp` are writable |
 | `mem_limit`, `pids_limit` | all | the host shares ~10 GB with the agents; a runaway process is killed in its own cgroup, not by the host OOM killer picking at random |
@@ -341,9 +296,7 @@ spawned worker is told the same answer: `stamp_worker_gateway()` writes the
 resolved address (with the provider API root, `/v1`) into the child's
 `OPENCODE_CONFIG_CONTENT` overlay, which opencode merges last - the sandbox
 clone's own `opencode.jsonc` pins loopback, which its container refuses
-(GWLOOPBACK-2). OpenHands
-sandboxes reach the gateway through the docker gateway address
-(`host.docker.internal`), and the proxy - on another host - uses the LAN
+(GWLOOPBACK-2). The proxy - on another host - uses the LAN
 address. Narrowing the bind would break one of them; the LAN exposure is
 instead limited by the `DOCKER-USER` firewall rule to the proxy.
 
@@ -378,16 +331,6 @@ address, never a default. The container still *listens* on `0.0.0.0` inside
 its own network namespace so docker's port mapping works; only the published
 endpoint is narrowed.
 
-#### The docker socket (OpenHands)
-
-OpenHands starts one `agent-server` sandbox container per conversation, so it
-mounts `/var/run/docker.sock`. That is **root-equivalent on the host**: anyone
-who can drive the OpenHands UI can start a privileged container. OpenHands has
-no login of its own. It must only ever be reachable through the SSO proxy, and
-the firewall rule is what enforces that for LAN clients. Sandboxes are started
-by the app, outside compose, with their own random published ports (also
-covered by the firewall's `32768-60999` range).
-
 #### Secrets
 
 Nothing secret is in a tracked file. `ai-stack.sh init` writes, mode `600`
@@ -397,7 +340,6 @@ under a `700` directory `~/.config/autoos/ai-stack/`:
 |---|---|---|
 | `stack.env` | uid/gid, paths, bind, opencode publish IP, RAM - no secret | compose (`--env-file`) |
 | `opencode.env` | `OPENCODE_PASSWORD` **and** `OPENCODE_SERVER_PASSWORD` - the same value, both names, because a build may read either (derived copies `init` writes from `configuration/api-keys.yml` → `opencode_password`, the source - [logins table](#logins-and-secrets)) - the gateway client key, `OMNIGRAPH_TOKEN`, every other `{env:…}` key the rendered config references | opencode only |
-| `openhands.env` | `LLM_API_KEY`, and the remote-browser pair `OH_SANDBOX_CONTAINER_URL_PATTERN` + `WEB_HOST` (carried over from the running container) | OpenHands only |
 | `manage.key` | a manage-scoped gateway key | host CLI only (`apply.sh`) - never a container |
 
 `init` only **appends missing keys** (backup first); a value you edit stays
@@ -514,7 +456,7 @@ changes.
   exists), and nothing from it is committed.
 - **The mount is read-only and gateway-only.** The directory holds the ZCode
   login, so only `services.omniroute` (`autoos-omniroute`) gets it, and only
-  read-only; `opencode` and `openhands` never see it.
+  read-only; `opencode` never sees it.
 - **Two optional variables**, in the environment or in `stack.env`:
   `AUTOOS_ZCODE_DIR` moves the directory when it is not `$HOME/.zcode` (it
   must be an absolute path without a colon, space or line break - anything else skips
@@ -528,16 +470,15 @@ changes.
 ### RAM budget (this host: 9.9 GB, ~3 GB free)
 
 Measured 2026-09-25: native OmniRoute 700 MB RSS (+130 MB launcher),
-native opencode serve 120 MB, OpenHands app 366 MB, one sandbox ~240 MB.
+native opencode serve 120 MB.
 Hardened probe containers: OmniRoute 486 MB after warm-up, opencode 100 MB.
 
 | Service | Heap / limit | Reasoning |
 |---|---|---|
 | omniroute | `OMNIROUTE_MEMORY_MB=1536`, `mem_limit 2560m` | the image default heap (1024) is sized for a dashboard; coding agents on `/v1/responses` need more. Upstream sizes one coding agent at 8 GiB heap / 10 GB container - more than this host has free. 1.5 GiB heap is the ceiling this host can give without starving the agents; native buffers sit outside V8, hence the 1 GB headroom. **Documented ceiling**: two overlapping long `/v1/responses` contexts can exhaust it - the container then restarts instead of the host swapping. Raise both on a bigger host. |
 | opencode | `mem_limit 1536m` | 100 MB idle; MCP children (`npx`, `uvx`) and sessions grow it |
-| openhands | `mem_limit 2g` (`AUTOOS_OPENHANDS_MEMORY`) | unchanged from start-stack.sh; sandboxes are separate containers outside this limit |
 
-Total ceilings 6 GB; typical use ~1.5 GB, about what the native processes used.
+Total ceilings 4 GB; typical use ~1.5 GB, about what the native processes used.
 
 **Chat admission gate** (omniroute only): `OMNIROUTE_CHAT_MAX_HEAVY_IN_FLIGHT=6`
 (parallel heavy requests the gateway admits) and
@@ -585,11 +526,7 @@ plan:
    `/v1` call with 401.
 7. The same for `autoos-opencode`: stop the unit, start the container, prove
    it answers.
-8. Remove the `docker run` `openhands-app` (state stays in `~/.openhands`;
-   running sandboxes keep running) and start the compose one through
-   `start-stack.sh openhands`, which still repairs the settings and pushes the
-   tier profiles; it must answer on `:3000`.
-9. Only when **all three** answered: write the ownership marker
+8. Only when **both** answered: write the ownership marker
    `~/.config/autoos/ai-stack/stack.active`, then `register-autostart.sh
    --unregister --only autoos-omniroute,autoos-opencode`. Marker first: no
    moment exists in which the units are gone but nothing owns the services
@@ -597,11 +534,10 @@ plan:
    the marker again.
 
 A native unit has to *stop* before its container can take the port; it is
-*unregistered* only in step 9. Any failure from step 3 on hands **every**
+*unregistered* only in step 8. Any failure from step 3 on hands **every**
 service moved so far back: the containers are removed
 (`docker compose rm -s -f`; their data stays), the units start again
-(re-registered if needed), and a replaced `openhands-app` is recreated by
-`start-stack.sh openhands`. No marker remains.
+(re-registered if needed). No marker remains.
 
 **Who owns the services** is that marker, not a container: `ai-stack.sh
 is-active` is true only while it exists, so a container a failed migrate left
@@ -630,7 +566,6 @@ at):
    The previous directory stays as `~/.omniroute.autoos-backup-<ts>`.
 5. Remove the marker, then `register-autostart.sh --only
    autoos-omniroute,autoos-opencode`.
-6. `start-stack.sh openhands` (the `docker run` container, as before).
 
 ### Verifying the stack
 
@@ -649,7 +584,7 @@ when M is 0**, 1 otherwise.
 | 1 | containers | every service compose starts (those without `profiles`, plus the ones `COMPOSE_PROFILES` names) is `running`, and `healthy` where docker reports a health status | - |
 | 2 | keyless refusal | `GET /v1/models` on `:20128` and `GET /api/session` on `:4096`, without an `Authorization` header, answer 401 | that service is not enabled |
 | 3 | keyed combos | `POST /v1/chat/completions` with a one-word prompt and `max_tokens` 256 (a reasoning leg needs room to think) answers 200 for each combo; a 502/503 is retried twice, 10 s then 20 s, while a just-started gateway warms up | `AUTOOS_OMNIROUTE_KEY` is unset |
-| 4 | code dir | `AUTOOS_CODE_DIR` (environment, then `stack.env`) is a directory inside the opencode container, and the OpenHands container's `SANDBOX_VOLUMES` has a `<dir>:<dir>` entry | that service is not enabled |
+| 4 | code dir | `AUTOOS_CODE_DIR` (environment, then `stack.env`) is a directory inside the opencode container | that service is not enabled |
 | 5 | public URLs | each URL answers 302 (the auth proxy's redirect) without credentials | `AUTOOS_VERIFY_PUBLIC_URLS` is unset |
 | 6 | gateway public URL | `AUTOOS_OMNIROUTE_PUBLIC_URL` (environment, then `stack.env`) is an `http(s)` URL without credentials or blanks; printed as the app normalizes it, **not requested** (it may be a plain LAN address; reachability is check 5's job) | it is unset or empty |
 | 7 | healthcheck | - | always: `configuration/healthcheck.sh` appends to `logs/healthcheck-<date>.log` on every run and exits 0 whatever it finds, so it is neither read-only nor a verdict; its docker probes are checks 1 and 2 |
@@ -673,8 +608,7 @@ that `ps` shows, and no line of the output contains it.
 Resolve the new digest (`docker buildx imagetools inspect <image>:<tag>`),
 change the `image:` line (for opencode and OmniRoute the `FROM` line of their
 Dockerfile and the local tag in `compose.yml`, which names the upstream version), run
-`ai-stack.sh up`. For OmniRoute keep a backup of the data dir first; for
-OpenHands check the settings schema note in `start-stack.sh`. `up` recreates a
+`ai-stack.sh up`. For OmniRoute keep a backup of the data dir first; `up` recreates a
 running gateway whose image changed (a short gap on `:20128`).
 
 Each locally built image (`opencode`, `omniroute`: the services with a `build:`

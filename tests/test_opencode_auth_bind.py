@@ -72,8 +72,8 @@ class ComposeContractTests(unittest.TestCase):
 
     def test_the_other_services_keep_their_stack_bind(self):
         """Scope boundary: the change is opencode's exposure only - omniroute
-        and openhands keep publishing through AUTOOS_STACK_BIND."""
-        for name, port in (("omniroute", "20128"), ("openhands", "3000")):
+        keeps publishing through AUTOOS_STACK_BIND."""
+        for name, port in (("omniroute", "20128"),):
             body = _service_body(name)
             self.assertIn(
                 '"${AUTOOS_STACK_BIND:-0.0.0.0}:%s:%s"' % (port, port), body,
@@ -284,7 +284,6 @@ class DualPasswordExportTests(unittest.TestCase):
                 "AUTOOS_KEYS_FILE": str(keys),
                 "AUTOOS_LITELLM_DIR": str(d / "repo"),
                 "AUTOOS_OMNIROUTE_HOME": str(d / "home" / ".omniroute"),
-                "AUTOOS_OPENHANDS_DIR": str(d / "home" / ".openhands"),
                 "XDG_CONFIG_HOME": str(d / "home" / ".config"),
                 "AUTOOS_REGISTER_AUTOSTART": str(d / "bin" / "fake-register"),
                 "AUTOOS_START_STACK": str(d / "bin" / "fake-start-stack"),

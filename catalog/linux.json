@@ -913,7 +913,7 @@
         {
           "id": "ai-stack-docker",
           "name": "AI stack (Docker)",
-          "description": "OmniRoute, opencode serve and OpenHands as hardened containers",
+          "description": "OmniRoute and opencode serve as hardened containers",
           "provider": "custom",
           "package": "ai-stack-docker",
           "requires": [

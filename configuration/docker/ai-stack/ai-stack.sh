@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Manage the AutoOS AI stack in Docker (compose.yml next to this script):
-# OmniRoute gateway :20128, opencode serve :4096, OpenHands :3000.
+# OmniRoute gateway :20128, opencode serve :4096.
 #
 #   ai-stack.sh init              env files + opencode config (idempotent)
 #   ai-stack.sh up [service...]   build/pull what is missing, start, wait healthy
@@ -20,7 +20,6 @@
 # Files (never tracked, all mode 600 under a 700 directory):
 #   ~/.config/autoos/ai-stack/stack.env      compose settings (uid, paths, RAM)
 #   ~/.config/autoos/ai-stack/opencode.env   OPENCODE_PASSWORD + {env:...} keys
-#   ~/.config/autoos/ai-stack/openhands.env  LLM_API_KEY (+ remote-browser pair)
 #   ~/.config/autoos/ai-stack/manage.key     manage-scoped gateway key, host only
 #   ~/.config/autoos/ai-stack/client.key     gateway client key (0600): the standby
 #                                            router serves it as its master key
@@ -47,7 +46,6 @@ DOCKER="${AUTOOS_DOCKER:-docker}"
 SYSTEMCTL="${AUTOOS_SYSTEMCTL:-systemctl}"
 CURL="${AUTOOS_CURL:-curl}"
 OMNI_HOME="${AUTOOS_OMNIROUTE_HOME:-$HOME/.omniroute}"
-OH_DIR="${AUTOOS_OPENHANDS_DIR:-$HOME/.openhands}"
 KEYS_FILE="${AUTOOS_KEYS_FILE:-$REPO/configuration/api-keys.yml}"
 LIT_ENV="${AUTOOS_LITELLM_DIR:-$REPO/configuration/litellm}/.env"
 USER_CFG="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -76,7 +74,6 @@ FAILOVER_PORT=""
 # Filled by migrate; read by migrate_abort / restore_native.
 MOVED=()
 UNITS_BEFORE=()
-OH_REPLACED=0
 # Filled by opencode_password_sync; read by cmd_init.
 OC_PW=""
 # 1 when opencode.env was already newer than api-keys.yml when the password
@@ -451,7 +448,7 @@ effective_opencode_publish() {
 # server/zcode-server.cjs) - and stores the ZCode login in the same directory -
 # on the host, in $HOME/.zcode by default. OmniRoute finds that path by itself,
 # so compose.zcode.yml makes the host directory appear at /home/node/.zcode
-# INSIDE THE GATEWAY CONTAINER ONLY (opencode and openhands never get it) and
+# INSIDE THE GATEWAY CONTAINER ONLY (opencode never gets it) and
 # only while server/zcode-server.cjs is really there: a host without ZCode
 # keeps today's single -f compose call, so `ai-stack.sh up` never changes.
 # Decided once per run, like BIND_OK: the directory is inspected a single time
@@ -536,7 +533,6 @@ http_code() {
 gateway_ok()   { [[ "$(http_code http://127.0.0.1:20128/api/health)" == 200 ]]; }
 gateway_keyed() { [[ "$(http_code http://127.0.0.1:20128/v1/models)" == 401 ]]; }
 opencode_ok()  { local c; c="$(http_code http://127.0.0.1:4096/)"; [[ "$c" == 200 || "$c" == 401 ]]; }
-openhands_ok() { [[ "$(http_code http://127.0.0.1:3000/)" == 200 ]]; }
 
 wait_for() {
     local _
@@ -551,17 +547,15 @@ service_container() {
     case "$1" in
         omniroute) echo autoos-omniroute ;;
         opencode)  echo autoos-opencode ;;
-        openhands) echo openhands-app ;;
     esac
 }
 service_port() {
     case "$1" in
         omniroute) echo 20128 ;;
         opencode)  echo 4096 ;;
-        openhands) echo 3000 ;;
     esac
 }
-# The native unit a service replaces (OpenHands never had one).
+# The native unit a service replaces.
 service_unit() {
     case "$1" in
         omniroute) echo autoos-omniroute ;;
@@ -570,14 +564,14 @@ service_unit() {
 }
 
 # ─── ownership ──────────────────────────────────────────────────────────────
-# The marker, not a container, says who owns :20128/:4096/:3000. A container
+# The marker, not a container, says who owns :20128/:4096. A container
 # proves nothing: a failed migrate can leave one behind (stopped or not).
 stack_owned() { [[ -f "$MARKER" ]]; }
 
 write_marker() {
     mkdir -p "$CONFIG_DIR" && chmod 700 "$CONFIG_DIR" || return 1
     ( umask 077; printf 'owner=docker by=%s since=%s\n' "$1" "$(date +%Y-%m-%dT%H:%M:%S%z)" >"$MARKER" ) || return 1
-    echo "  + wrote $MARKER: the docker stack owns the gateway, opencode serve and OpenHands"
+    echo "  + wrote $MARKER: the docker stack owns the gateway and opencode serve"
 }
 
 # ─── publish address ────────────────────────────────────────────────────────
@@ -613,9 +607,9 @@ bind_guard() {
         BIND_OK=1
         return 0
     fi
-    echo "  ! refusing to publish :20128 and :3000 on $bind: coding-agents-fw.service is not"
-    echo "    active, so nothing limits LAN clients to the reverse proxy (OpenHands has no login and"
-    echo "    holds the docker socket). Start that firewall unit, or set AUTOOS_STACK_BIND=127.0.0.1"
+    echo "  ! refusing to publish :20128 on $bind: coding-agents-fw.service is not"
+    echo "    active, so nothing limits LAN clients to the reverse proxy (the gateway needs a client"
+    echo "    key, but nothing else limits the LAN). Start that firewall unit, or set AUTOOS_STACK_BIND=127.0.0.1"
     echo "    (host only), or accept the exposure with AUTOOS_STACK_ALLOW_LAN=1 - both in $STACK_ENV"
     [[ -n "${AUTOOS_STACK_BIND:-}" ]] && echo "    (this shell exports AUTOOS_STACK_BIND=$bind, which wins over the file)"
     echo "    (:4096 is separate - opencode_publish_guard below always decides it)"
@@ -625,8 +619,7 @@ bind_guard() {
 
 # opencode_publish_guard(): the one guard that has no allow-the-exposure
 # escape. bind_guard can be waved through behind the firewall unit or
-# AUTOOS_STACK_ALLOW_LAN=1 because :20128 needs a client key and :3000 is
-# behind the proxy; opencode's root UI answers 200 with no password at all
+# AUTOOS_STACK_ALLOW_LAN=1 because :20128 needs a client key; opencode's root UI answers 200 with no password at all
 # (measured on 2.0.19), so a wildcard :4096 hands every host the agent's web
 # UI. Loopback or an address the operator named in stack.env - never
 # 0.0.0.0, :: or *. Runs before every `compose up -d`, like bind_guard.
@@ -738,7 +731,7 @@ cmd_init() {
     fi
     local d
     ensure_data_dirs "$DATA_DIR"
-    for d in "$DATA_DIR/opencode-home/.config/opencode" "$OH_DIR"; do
+    for d in "$DATA_DIR/opencode-home/.config/opencode"; do
         if [[ -d "$d" ]]; then continue; fi
         if [[ $DRY -eq 1 ]]; then echo "  - would create $d"; else mkdir -p "$d"; echo "  + created $d"; fi
     done
@@ -750,13 +743,12 @@ cmd_init() {
     ensure_env_file "$STACK_ENV" \
         AUTOOS_UID "$(id -u)" AUTOOS_GID "$(id -g)" \
         AUTOOS_CODE_DIR "$CODE_DIR" AUTOOS_STACK_DATA "$DATA_DIR" \
-        AUTOOS_STACK_CONFIG "$CONFIG_DIR" AUTOOS_OPENHANDS_DIR "$OH_DIR" \
+        AUTOOS_STACK_CONFIG "$CONFIG_DIR" \
         AUTOOS_STACK_BIND 0.0.0.0 \
         AUTOOS_OPENCODE_PUBLISH_IP 127.0.0.1 \
         OMNIROUTE_MEMORY_MB 1536 OMNIROUTE_MEM_LIMIT 2560m \
         OMNIROUTE_CHAT_MAX_HEAVY_IN_FLIGHT 6 \
         OMNIROUTE_CHAT_ADMISSION_QUEUE_MS 60000 \
-        AUTOOS_OPENHANDS_MEMORY 2g \
         || return 1
 
     # opencode config: derived from the host's, never hand-kept twice.
@@ -805,15 +797,7 @@ cmd_init() {
     done
     ensure_env_file "$CONFIG_DIR/opencode.env" "${pairs[@]}" || return 1
 
-    local url_pattern="${AUTOOS_OPENHANDS_SANDBOX_URL:-}" web_host="${AUTOOS_OPENHANDS_WEB_HOST:-}"
-    [[ -z "$url_pattern" ]] && url_pattern="$(running_container_env openhands-app OH_SANDBOX_CONTAINER_URL_PATTERN)"
-    [[ -z "$web_host" ]] && web_host="$(running_container_env openhands-app WEB_HOST)"
-    ensure_env_file "$CONFIG_DIR/openhands.env" \
-        LLM_API_KEY "$client_key" \
-        OH_SANDBOX_CONTAINER_URL_PATTERN "$url_pattern" \
-        WEB_HOST "$web_host" \
-        || return 1
-    [[ -z "$client_key" ]] && echo "  ! no omniroute client key (configuration/api-keys.yml) - opencode and OpenHands cannot use the gateway yet"
+    [[ -z "$client_key" ]] && echo "  ! no omniroute client key (configuration/api-keys.yml) - opencode cannot use the gateway yet"
     return 0
 }
 
@@ -918,7 +902,6 @@ claim_fresh_host() {
     is_compose_container autoos-opencode && container_running autoos-opencode && opencode_ok || return 0
     unit_known autoos-omniroute && return 0
     unit_known autoos-opencode && return 0
-    if "$DOCKER" inspect openhands-app >/dev/null 2>&1 && ! is_compose_container openhands-app; then return 0; fi
     write_marker up || return 0
     if [[ ! -s "$MANAGE_KEY_FILE" ]]; then
         echo "  ! no $MANAGE_KEY_FILE: apply.sh needs a key with scope 'manage' (dashboard -> API keys), saved there mode 600"
@@ -927,17 +910,14 @@ claim_fresh_host() {
 
 cmd_up() {
     local svcs=("${SERVICES[@]}") start=() svc c port unit
-    (( ${#svcs[@]} )) || svcs=(omniroute opencode openhands)
+    (( ${#svcs[@]} )) || svcs=(omniroute opencode)
     if [[ ! -f "$STACK_ENV" ]]; then
         if [[ $DRY -eq 1 ]]; then echo "  - would run init first"; else cmd_init || return 1; fi
     fi
     for svc in "${svcs[@]}"; do
         c="$(service_container "$svc")"; port="$(service_port "$svc")"
-        [[ -n "$c" ]] || { echo "  ! unknown service $svc (omniroute, opencode, openhands)"; return 2; }
+        [[ -n "$c" ]] || { echo "  ! unknown service $svc (omniroute, opencode)"; return 2; }
         if container_running "$c"; then
-            if [[ "$svc" == openhands ]] && ! is_compose_container "$c"; then
-                echo "  ! $svc: $c runs outside the stack - replace it with: ai-stack.sh migrate --yes"; continue
-            fi
             echo "  = $svc: $c running (skipped)"; start+=("$svc"); continue
         fi
         # A registered native unit would start next to the container at the
@@ -949,10 +929,6 @@ cmd_up() {
         fi
         if port_listening "$port"; then
             echo "  ! $svc: :$port is held by a native service - not started. Move it with: ai-stack.sh migrate --yes"
-            continue
-        fi
-        if [[ "$svc" == openhands ]] && "$DOCKER" inspect openhands-app >/dev/null 2>&1 && ! is_compose_container openhands-app; then
-            echo "  ! $svc: a stopped openhands-app from start-stack.sh exists - replace it with: ai-stack.sh migrate --yes"
             continue
         fi
         start+=("$svc")
@@ -976,7 +952,6 @@ cmd_up() {
         case "$svc" in
             omniroute) wait_for gateway_ok && echo "  + omniroute answers on :20128" || echo "  ! omniroute did not answer - docker logs autoos-omniroute" ;;
             opencode)  wait_for opencode_ok && echo "  + opencode answers on :4096" || echo "  ! opencode did not answer - docker logs autoos-opencode" ;;
-            openhands) wait_for openhands_ok && echo "  + openhands answers on :3000 (tier profiles: configuration/start-stack.sh openhands)" || echo "  ! openhands did not answer - docker logs openhands-app" ;;
         esac
     done
     claim_fresh_host
@@ -997,11 +972,11 @@ cmd_down() {
 cmd_restart() {
     local svc c
     if (( ${#SERVICES[@]} == 0 )); then
-        echo "  ! restart needs a service (omniroute, opencode, openhands)"; return 2
+        echo "  ! restart needs a service (omniroute, opencode)"; return 2
     fi
     # Validate every name first: an unknown one must not follow a restart.
     for svc in "${SERVICES[@]}"; do
-        [[ -n "$(service_container "$svc")" ]] || { echo "  ! unknown service $svc (omniroute, opencode, openhands)"; return 2; }
+        [[ -n "$(service_container "$svc")" ]] || { echo "  ! unknown service $svc (omniroute, opencode)"; return 2; }
     done
     for svc in "${SERVICES[@]}"; do
         c="$(service_container "$svc")"
@@ -1015,13 +990,12 @@ cmd_status() {
     local svc c
     if stack_owned; then echo "  owner: the docker stack ($MARKER)"
     else echo "  owner: native units (no $MARKER)"; fi
-    for svc in omniroute opencode openhands; do
+    for svc in omniroute opencode; do
         c="$(service_container "$svc")"
         printf '  %-10s %-18s %s\n' "$svc" "$c" "$(container_state "$c")"
     done
     echo "  gateway :20128 /api/health -> $(http_code http://127.0.0.1:20128/api/health); keyless /v1/models -> $(http_code http://127.0.0.1:20128/v1/models) (401 expected)"
     echo "  opencode :4096 / -> $(http_code http://127.0.0.1:4096/); /api/session without password -> $(http_code http://127.0.0.1:4096/api/session) (401 expected)"
-    echo "  openhands :3000 / -> $(http_code http://127.0.0.1:3000/)"
 }
 
 # Ownership, not container state. The marker is written only after every
@@ -1138,15 +1112,11 @@ Migration plan (native units -> docker AI stack):
      refuses a keyless /v1 call with 401
   7. stop the autoos-opencode unit, start the opencode container, wait until
      it answers
-  8. replace the openhands container from start-stack.sh with the compose one
-     (state stays in $OH_DIR; running sandboxes keep running), wait until it
-     answers
-  9. only when all three answered: write $MARKER (from then on is-active is
+  8. only when both answered: write $MARKER (from then on is-active is
      true), then unregister autoos-omniroute and autoos-opencode
      (register-autostart.sh --unregister --only)
   Any failure from step 3 on hands EVERY service moved so far back: the
-  containers are removed (their data stays), the units start again, and a
-  replaced openhands-app is recreated by start-stack.sh.
+  containers are removed (their data stays) and the units start again.
 Run it with:  $0 migrate --yes
 Undo it with: $0 rollback --yes
 EOF
@@ -1212,15 +1182,10 @@ migrate_abort() {
     # while the marker says docker owns them. (migrate refused to start with
     # one, so any marker here is this run's.)
     rm -f "$MARKER" 2>/dev/null || true
-    if moved openhands; then dc rm -s -f openhands >/dev/null 2>&1 || true; fi
     if moved omniroute && restore_native autoos-omniroute omniroute; then
         wait_for gateway_ok || echo "  ! the native gateway does not answer yet - journalctl --user -u autoos-omniroute"
     fi
     if moved opencode; then restore_native autoos-opencode opencode || true; fi
-    if [[ $OH_REPLACED -eq 1 ]]; then
-        echo "  - recreating the start-stack.sh openhands-app container"
-        bash "$START_STACK" openhands || echo "  ! openhands did not come back - run: configuration/start-stack.sh openhands"
-    fi
     echo "  = the docker stack does not own the services (no $MARKER); backups stay in $DATA_DIR/backups"
 }
 
@@ -1246,9 +1211,9 @@ cmd_migrate() {
     cmd_init || return 1
     preflight || return 1
     ensure_manage_key || return 1
-    ensure_images omniroute opencode openhands || return 1
+    ensure_images omniroute opencode || return 1
 
-    MOVED=(); UNITS_BEFORE=(); OH_REPLACED=0
+    MOVED=(); UNITS_BEFORE=()
     local u
     for u in autoos-omniroute autoos-opencode; do
         if unit_known "$u"; then UNITS_BEFORE+=("$u"); fi
@@ -1289,22 +1254,7 @@ cmd_migrate() {
         echo "  + opencode container answers on :4096"
     fi
 
-    # 3. OpenHands: the start-stack.sh container becomes the compose one.
-    #    start-stack.sh repairs the settings, syncs + pushes the tier profiles
-    #    and - told a migration runs - starts the compose service.
-    MOVED+=(openhands)
-    if "$DOCKER" inspect openhands-app >/dev/null 2>&1 && ! is_compose_container openhands-app; then
-        if ! "$DOCKER" rm -f openhands-app >/dev/null; then migrate_abort; return 1; fi
-        OH_REPLACED=1
-        echo "  - removed the start-stack.sh openhands-app container (state stays in $OH_DIR)"
-    fi
-    if ! AUTOOS_AI_STACK_MIGRATING=1 bash "$START_STACK" openhands || ! openhands_ok; then
-        echo "  ! openhands did not answer from the compose service - docker logs openhands-app"
-        migrate_abort
-        return 1
-    fi
-
-    # 4. All three answered: claim, then let the native units go. The marker
+    # 3. Both answered: claim, then let the native units go. The marker
     #    comes FIRST - it is what rollback needs - so no state exists in which
     #    the units are gone but nothing owns the services. A failure in either
     #    step aborts, and the abort removes the marker again.
@@ -1338,7 +1288,6 @@ Rollback plan (docker AI stack -> native units):
      directory is kept as $OMNI_HOME.autoos-backup-<ts>
   5. remove $MARKER, then register-autostart.sh --only
      autoos-omniroute,autoos-opencode (the units come back and start)
-  6. start-stack.sh openhands (the docker run container, as before)
 Run it with: $0 rollback --yes
 EOF
 }
@@ -1382,7 +1331,6 @@ cmd_rollback() {
         echo "  ! registering the native units failed - re-run: $REGISTER --only autoos-omniroute,autoos-opencode"
         return 1
     fi
-    bash "$START_STACK" openhands || true
 }
 
 # ─── failover: the LiteLLM standby router ────────────────────────────────
@@ -1943,7 +1891,7 @@ verify_container() {
     return 0
 }
 
-# The tree compose mounts into opencode and every OpenHands sandbox: the
+# The tree compose mounts into opencode: the
 # variable compose reads (the environment beats --env-file), then stack.env,
 # then what init would have written.
 verify_code_dir() {
@@ -2020,10 +1968,9 @@ verify_combos() {
     return 0
 }
 
-# 4. The code tree is where the agents look for it: inside opencode, and in
-# the volumes every OpenHands sandbox gets (SANDBOX_VOLUMES: host:container[:mode]).
+# 4. The code tree is where the agents look for it: inside opencode.
 verify_code_dir_visible() {
-    local dir oc oh vols entry found=0 list name
+    local dir oc name
     dir="$(verify_code_dir)"
     oc="$(verify_container opencode)"
     if [[ -z "$oc" ]]; then
@@ -2033,20 +1980,6 @@ verify_code_dir_visible() {
         if "$DOCKER" exec "$oc" test -d "$dir" >/dev/null 2>&1; then v_ok "$name"
         elif container_running "$oc"; then v_fail "$name" "not a directory in the container - AUTOOS_CODE_DIR must be mounted at the same path"
         else v_fail "$name" "the container is not running"; fi
-    fi
-    oh="$(verify_container openhands)"
-    if [[ -z "$oh" ]]; then
-        v_skip "code dir in openhands sandbox volumes" "the openhands service is not enabled"
-    else
-        name="code dir $dir in $oh SANDBOX_VOLUMES"
-        vols="$(running_container_env "$oh" SANDBOX_VOLUMES)"
-        IFS=, read -ra list <<<"$vols"
-        for entry in "${list[@]}"; do
-            if [[ "$entry" == "$dir:$dir" || "$entry" == "$dir:$dir:"* ]]; then found=1; fi
-        done
-        if (( found )); then v_ok "$name"
-        elif [[ -z "$vols" ]]; then v_fail "$name" "SANDBOX_VOLUMES is empty or the container does not exist"
-        else v_fail "$name" "no $dir:$dir entry in SANDBOX_VOLUMES"; fi
     fi
     return 0
 }
