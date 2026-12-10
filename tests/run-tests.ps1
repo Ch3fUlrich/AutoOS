@@ -145,13 +145,12 @@ Test-Case 'registry models are valid' {
     }
 }
 
-Test-Case 'the windows installer projects the shared catalogue' {
-    $src = Get-Content (Join-Path $Root 'lib\windows\AutoOS.Install.psm1') -Raw
-    Assert-True ($src -match 'catalog.ai-registry\.json') 'shared ai-registry.json models are not loaded'
-    foreach ($witness in @('REPO_MODELS', 'repoById', 'Get-OpenRouterModelEntry', '_profile_for')) {
-        Assert-True ($src.Contains($witness)) "'$witness' projector missing"
+Test-Case 'the Windows OpenCode installer projects the shared catalogue' {
+    $src = (Get-Command Set-AutoOSOpenCodeConfig).Definition
+    foreach ($witness in @('catalog\ai-registry.json', 'Get-AutoOSLegacyModels -RegistryModels $regModels',
+                           '$repoById[$m.id]', 'Get-OpenRouterModelEntry $m')) {
+        Assert-True ($src.Contains($witness)) "OpenCode model projection is missing '$witness'"
     }
-    Assert-True (($src -split '_profile_for\(').Count -ge 20) 'expected >= 19 profile projections'
 }
 
 # ─── Registry model reads (A5d) ─────────────────────────────────────
@@ -10177,11 +10176,11 @@ Test-Case 'litellm starter takes host, state dir and master-key file from the en
     Pass
 }
 
-Test-Case 'healthcheck probes four ports and resumes only with -Fix' {
+Test-Case 'healthcheck probes three ports and resumes only with -Fix' {
     $hc = Get-Content (Join-Path $Root 'configuration\healthcheck.ps1') -Raw
-    foreach ($p in @('20128', '3000', '4096', '8777')) {
-        Assert-True ($hc -match $p) "port $p not probed"
-    }
+    $probes = [regex]::Matches($hc, '(?m)^\s*\$\w+\s*=\s*Test-AutoOSPort\s+(\d+)\b')
+    $ports = @($probes | ForEach-Object { $_.Groups[1].Value } | Sort-Object)
+    Assert-Equal ($ports -join ',') '20128,4096,8777' 'expected exactly three healthcheck ports'
     Assert-True ($hc -match '401') 'opencode 401-alive nuance missing'
     # The resume call must sit inside the -Fix branch: log-only by default.
     # (Matched by count, not by cutting the text: the header comment names the
@@ -10196,7 +10195,7 @@ Test-Case 'healthcheck probes four ports and resumes only with -Fix' {
 
 Test-Case 'phone URLs are documented without secrets' {
     $doc = Get-Content (Join-Path $Root 'docs\troubleshooting.md') -Raw -Encoding utf8
-    foreach ($frag in @('<tail-ip>:3000', '<tail-ip>:4096', 'healthcheck')) {
+    foreach ($frag in @('<tail-ip>:4096', 'healthcheck')) {
         Assert-True ($doc -match [regex]::Escape($frag)) "missing $frag"
     }
     Assert-True ($doc -notmatch 'sk-[A-Za-z0-9]{10,}') 'credential-shaped value committed'
