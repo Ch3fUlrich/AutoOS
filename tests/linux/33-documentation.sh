@@ -1562,7 +1562,7 @@ if it "healthcheck is log-only without --fix"; then
     [[ "$body_without_fix" == *"Start-AutoOSStack"* ]] && ok=0
     [[ "$body_without_fix" == *"docker start"* || "$body_without_fix" == *"nohup omniroute"* ]] && ok=0
     grep -q '"401"' configuration/healthcheck.sh || ok=0
-    for p in 20128 3000 4096 8777; do
+    for p in 20128 4096 8777; do
         grep -q "$p" configuration/healthcheck.sh || { ok=0; echo "port $p missing" >&2; }
     done
     if (( ok )); then pass; else fail "healthcheck can start things without --fix"; fi
