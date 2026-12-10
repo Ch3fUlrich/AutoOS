@@ -66,7 +66,7 @@ def _make_fixed_path(tmp: str) -> str:
 def _test_policy(bindir: str) -> policy.Policy:
     actors = {
         "sha-claude": policy.Actor(name="claude", tier="default"),
-        "sha-openhands": policy.Actor(name="openhands", tier="default"),
+        "sha-agentx": policy.Actor(name="agentx", tier="default"),
         "sha-opencode": policy.Actor(name="opencode", tier="default"),
     }
     hosts = {

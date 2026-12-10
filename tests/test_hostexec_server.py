@@ -40,7 +40,7 @@ _HAVE_MCP_STACK = all(importlib.util.find_spec(m) is not None
 def _policy(bindir: str, *, storage_forbid: bool = True) -> policy.Policy:
     actors = {
         server_sha("tok-claude"): policy.Actor(name="claude", tier="default"),
-        server_sha("tok-openhands"): policy.Actor(name="openhands", tier="default"),
+        server_sha("tok-agentx"): policy.Actor(name="agentx", tier="default"),
     }
     hosts = {
         "coding-host": policy.HostEntry(alias="coding-host", kind="local"),
@@ -73,7 +73,7 @@ class VerifyTokenTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             pol = _policy(_make_bindir(tmp))
             self.assertEqual(server.verify_token(pol, "tok-claude"), "claude")
-            self.assertEqual(server.verify_token(pol, "tok-openhands"), "openhands")
+            self.assertEqual(server.verify_token(pol, "tok-agentx"), "agentx")
 
     def test_unknown_token_resolves_to_none(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -426,14 +426,14 @@ class HostLogTailScopingTests(unittest.TestCase):
                       argv=["echo"], cwd="/tmp", run_as="claude", decision="allow",
                       rule=None, reason=None, exit_code=0, duration_ms=1,
                       out_bytes=0, truncated=False)
-            log.write(actor="openhands", session=None, via="http", host="coding-host",
-                      argv=["sudo", "id"], cwd="/tmp", run_as="openhands", decision="deny",
+            log.write(actor="agentx", session=None, via="http", host="coding-host",
+                      argv=["sudo", "id"], cwd="/tmp", run_as="agentx", decision="deny",
                       rule="no-sudo", reason=None, exit_code=None, duration_ms=None,
                       out_bytes=None, truncated=False)
             log.close()
             out = server.host_log_tail(state_dir, actor="claude", n=20)
             self.assertTrue(all("actor=claude" in ln for ln in out["lines"]))
-            self.assertFalse(any("openhands" in ln for ln in out["lines"]))
+            self.assertFalse(any("agentx" in ln for ln in out["lines"]))
 
 
 @unittest.skipUnless(_HAVE_MCP_STACK, "mcp/starlette/uvicorn not importable "

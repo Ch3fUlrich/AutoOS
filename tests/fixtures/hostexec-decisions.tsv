@@ -106,7 +106,7 @@ claude	default	coding-host	["git","status","--git-dir=/tmp/.git"]	deny	git-optio
 claude	default	coding-host	["git","log","--upload-pack=/tmp/evil"]	deny	git-option-injection	git --upload-pack=
 claude	default	coding-host	["git","diff","--output=/tmp/out"]	deny	git-option-injection	git --output= writes a file
 claude	default	coding-host	["git","status","--exec-path=/tmp"]	deny	git-option-injection	git --exec-path=
-openhands	default	coding-host	["echo","hi"]	allow		another declared actor, same tier
+agentx	default	coding-host	["echo","hi"]	allow		another declared actor, same tier
 opencode	default	coding-host	["echo","hi"]	allow		another declared actor, same tier
 claude	default	coding-host	["env","rm","-rf","/"]	deny	destructive	env wrapper hiding rm -rf / (A)
 claude	default	coding-host	["env","bash","-c","id"]	deny	no-inline-shell	env wrapper hiding bash -c (A)

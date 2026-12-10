@@ -293,78 +293,6 @@ class UnitInstallTests(_DriverCase):
 
 @unittest.skipIf(os.name == "nt", "bash scripts and systemd; POSIX only")
 class ClientWriterTests(_DriverCase):
-    BRIDGE_BIND = "172.17.0.1"
-
-    def test_openhands_keeps_unrelated_keys_and_writes_no_enabled(self):
-        self.write_token("openhands")
-        settings = self.home / ".openhands" / "settings.json"
-        settings.parent.mkdir(parents=True, exist_ok=True)
-        settings.write_text(
-            '{"agent_settings": {"mcp_config": {"other": {"url": "x"}}}, "keep": 1}',
-            encoding="utf-8",
-        )
-        proc = self.run_driver_ok(
-            "--clients", "openhands", env_extra={"AUTOOS_EXEC_BIND": self.BRIDGE_BIND}
-        )
-        import json
-
-        data = json.loads(settings.read_text(encoding="utf-8"))
-        self.assertEqual(data["keep"], 1)
-        self.assertEqual(data["agent_settings"]["mcp_config"]["other"], {"url": "x"})
-        entry = data["agent_settings"]["mcp_config"]["hostexec"]
-        self.assertEqual(
-            entry["url"], f"http://host.docker.internal:{TEST_PORT}/mcp"
-        )
-        self.assertEqual(
-            entry["headers"], {"Authorization": f"Bearer {TOKEN_VALUE}"}
-        )
-        self.assertNotIn("enabled", entry, "OpenHands rejects an `enabled` key")
-        self.assert_token_nowhere(proc)
-        self.assert_no_enable_or_start()
-        # Second run: unchanged, reported as already current.
-        before = settings.read_bytes()
-        again = self.run_driver_ok(
-            "--clients", "openhands", env_extra={"AUTOOS_EXEC_BIND": self.BRIDGE_BIND}
-        )
-        self.assertEqual(settings.read_bytes(), before)
-        self.assertIn("already current", again.stdout + again.stderr)
-
-    def test_openhands_skipped_when_bind_loopback_only(self):
-        # install.sh:505 -- loopback-only bind cannot be reached from
-        # containers: SKIP with a message naming AUTOOS_EXEC_BIND.
-        self.write_token("openhands")
-        settings = self.home / ".openhands" / "settings.json"
-        proc = self.run_driver_ok("--clients", "openhands")
-        combined = proc.stdout + proc.stderr
-        self.assertIn("AUTOOS_EXEC_BIND", combined)
-        self.assertFalse(settings.exists(), "loopback-only bind must write nothing")
-        self.assert_token_nowhere(proc)
-
-    def test_openhands_reads_bind_from_env_file(self):
-        # Same as server.py: ~/.config/autoos/exec/hostexec.env provides
-        # AUTOOS_EXEC_BIND when the env var is unset. Tests both ways.
-        self.write_token("openhands")
-        envfile = self.home / ".config" / "autoos" / "exec" / "hostexec.env"
-        envfile.parent.mkdir(parents=True, exist_ok=True)
-        settings = self.home / ".openhands" / "settings.json"
-        envfile.write_text(f"AUTOOS_EXEC_BIND={self.BRIDGE_BIND}\n", encoding="utf-8")
-        proc = self.run_driver_ok("--clients", "openhands")
-        import json
-
-        data = json.loads(settings.read_text(encoding="utf-8"))
-        self.assertEqual(
-            data["agent_settings"]["mcp_config"]["hostexec"]["url"],
-            f"http://host.docker.internal:{TEST_PORT}/mcp",
-        )
-        self.assert_token_nowhere(proc)
-        # Loopback-only env file -> skip again.
-        settings.unlink()
-        envfile.write_text("AUTOOS_EXEC_BIND=127.0.0.1\n", encoding="utf-8")
-        proc2 = self.run_driver_ok("--clients", "openhands")
-        self.assertIn("AUTOOS_EXEC_BIND", proc2.stdout + proc2.stderr)
-        self.assertFalse(settings.exists())
-        self.assert_token_nowhere(proc2)
-
     def test_claude_keeps_unrelated_keys(self):
         self.write_token("claude")
         claude_json = self.home / ".claude.json"
@@ -543,9 +471,8 @@ class TokenTests(_DriverCase):
 class DryRunTests(_DriverCase):
     def test_dry_run_writes_nothing(self):
         self.write_token("claude")
-        self.write_token("openhands")
         before = self.home_files()
-        proc = self.run_driver_ok("--dry-run", "--unit", "--clients", "claude,openhands,qoder")
+        proc = self.run_driver_ok("--dry-run", "--unit", "--clients", "claude,qoder")
         self.assertEqual(self.home_files(), before, "--dry-run wrote files")
         combined = proc.stdout + proc.stderr
         self.assertIn("dry-run", combined.lower())
@@ -555,16 +482,11 @@ class DryRunTests(_DriverCase):
 @unittest.skipIf(os.name == "nt", "bash scripts and systemd; POSIX only")
 class UnregisterTests(_DriverCase):
     def _install_all(self):
-        for client in ("openhands", "claude", "codex", "opencode"):
+        for client in ("claude", "codex", "opencode"):
             self.write_token(client)
         self.write_token("qoder")
         # No --unit: one run installs the unit AND wires every client.
-        # OpenHands needs a container-reachable bind (docker bridge gateway).
-        self.run_driver_ok(
-            "--clients",
-            "openhands,claude,codex,opencode,qoder",
-            env_extra={"AUTOOS_EXEC_BIND": "172.17.0.1"},
-        )
+        self.run_driver_ok("--clients", "claude,codex,opencode,qoder")
 
     def test_unregister_twice(self):
         import json
@@ -575,10 +497,6 @@ class UnregisterTests(_DriverCase):
         self.assertFalse(unit.exists(), "unit must be removed")
         claude_data = json.loads((self.home / ".claude.json").read_text(encoding="utf-8"))
         self.assertNotIn("hostexec", claude_data.get("mcpServers", {}))
-        openhands_data = json.loads(
-            (self.home / ".openhands" / "settings.json").read_text(encoding="utf-8")
-        )
-        self.assertNotIn("hostexec", openhands_data["agent_settings"]["mcp_config"])
         codex_text = (self.home / ".codex" / "config.toml").read_text(encoding="utf-8")
         self.assertNotIn("hostexec", codex_text)
         opencode_data = json.loads(
@@ -594,7 +512,7 @@ class UnregisterTests(_DriverCase):
 
     def test_unregister_leaves_foreign_json_entry_untouched(self):
         # install.sh:368 -- --unregister removes only entries this driver
-        # wrote (fingerprint x-autoos marker; openhands: url+header shape).
+        # wrote (fingerprint x-autoos marker).
         import json
 
         self.write_token("claude")
@@ -626,34 +544,6 @@ class UnregisterTests(_DriverCase):
         proc = self.run_driver_ok("--unregister", "--clients", "claude")
         data2 = json.loads(claude_json.read_text(encoding="utf-8"))
         self.assertNotIn("hostexec", data2.get("mcpServers", {}))
-        self.assert_token_nowhere(proc)
-
-    def test_unregister_leaves_foreign_openhands_entry_untouched(self):
-        import json
-
-        self.write_token("openhands")
-        settings = self.home / ".openhands" / "settings.json"
-        settings.parent.mkdir(parents=True, exist_ok=True)
-        foreign = {
-            "agent_settings": {
-                "mcp_config": {
-                    "hostexec": {
-                        "url": "http://operator-example:9999/mcp",
-                        "headers": {"Authorization": "Bearer operator"},
-                    }
-                }
-            }
-        }
-        settings.write_text(json.dumps(foreign), encoding="utf-8")
-        proc = self.run_driver_ok(
-            "--unregister",
-            "--clients",
-            "openhands",
-            env_extra={"AUTOOS_EXEC_BIND": "172.17.0.1"},
-        )
-        data = json.loads(settings.read_text(encoding="utf-8"))
-        self.assertIn("hostexec", data["agent_settings"]["mcp_config"])
-        self.assertIn("leaving untouched", (proc.stdout + proc.stderr).lower())
         self.assert_token_nowhere(proc)
 
     def test_unregister_leaves_foreign_codex_section_untouched(self):

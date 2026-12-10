@@ -39,8 +39,8 @@ max_arg_length = 4096
 name = "claude"
 tier = "default"
 
-[actors."<sha256 of the openhands token>"]
-name = "openhands"
+[actors."<sha256 of the agentx token>"]
+name = "agentx"
 tier = "default"
 
 [actors."<sha256 of the opencode token>"]

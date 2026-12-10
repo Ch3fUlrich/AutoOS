@@ -106,8 +106,6 @@ services:
         max-size: "25m"
         max-file: "2"
 
-  # openhands service removed 2026-09-18: never deployed; agent-canvas is the only OpenHands.
-
 networks:
   default:
     name: local-ai-network

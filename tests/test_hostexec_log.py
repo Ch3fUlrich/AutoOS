@@ -434,15 +434,15 @@ class TailFilterTests(unittest.TestCase):
                         argv=["echo", "1"], cwd="/tmp", run_as="claude", decision="allow",
                         rule=None, reason=None, exit_code=0, duration_ms=1,
                         out_bytes=0, truncated=False)
-        self.log.write(actor="openhands", session=None, via="http", host="coding-host",
-                        argv=["sudo", "id"], cwd="/tmp", run_as="openhands", decision="deny",
+        self.log.write(actor="agentx", session=None, via="http", host="coding-host",
+                        argv=["sudo", "id"], cwd="/tmp", run_as="agentx", decision="deny",
                         rule="no-sudo", reason=None, exit_code=None, duration_ms=None,
                         out_bytes=None, truncated=False)
         self.log.close()
 
     def test_filter_by_actor(self):
-        lines = list(audit.tail(self.state_dir, actor="openhands"))
-        self.assertTrue(all("actor=openhands" in ln for ln in lines))
+        lines = list(audit.tail(self.state_dir, actor="agentx"))
+        self.assertTrue(all("actor=agentx" in ln for ln in lines))
         self.assertTrue(any("no-sudo" in ln for ln in lines))
 
     def test_filter_by_decision(self):
@@ -452,7 +452,7 @@ class TailFilterTests(unittest.TestCase):
     def test_no_filter_returns_both_plus_start(self):
         lines = list(audit.tail(self.state_dir))
         self.assertTrue(any("actor=claude" in ln for ln in lines))
-        self.assertTrue(any("actor=openhands" in ln for ln in lines))
+        self.assertTrue(any("actor=agentx" in ln for ln in lines))
 
 
 class PruneTests(unittest.TestCase):
@@ -500,8 +500,8 @@ class CliLogTests(unittest.TestCase):
                       argv=["echo"], cwd="/tmp", run_as="claude", decision="allow",
                       rule=None, reason=None, exit_code=0, duration_ms=1,
                       out_bytes=0, truncated=False)
-            log.write(actor="openhands", session=None, via="http", host="coding-host",
-                      argv=["sudo", "id"], cwd="/tmp", run_as="openhands", decision="deny",
+            log.write(actor="agentx", session=None, via="http", host="coding-host",
+                      argv=["sudo", "id"], cwd="/tmp", run_as="agentx", decision="deny",
                       rule="no-sudo", reason=None, exit_code=None, duration_ms=None,
                       out_bytes=None, truncated=False)
             log.close()

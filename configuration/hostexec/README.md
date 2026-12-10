@@ -27,7 +27,7 @@ What it DOES give you:
   since the checks run on the broker's side of the call, not the
   caller's;
 - the **only** sanctioned path in for an actor that does NOT already
-  have a host shell -- OpenHands' sandbox container, opencode's
+  have a host shell -- opencode's
   container -- where this genuinely is the boundary, because those
   actors have no other route to the host at all.
 
@@ -84,7 +84,7 @@ cp configuration/hostexec/policy.example.toml ~/.config/autoos/exec/policy.toml 
 
    Binds `127.0.0.1` by default (`AUTOOS_EXEC_BIND`, comma-separated for
    more than one address). A non-loopback bind -- including a docker
-   bridge gateway IP, needed for OpenHands/opencode-container -- is
+   bridge gateway IP, needed for the opencode container -- is
    refused unless you also set `AUTOOS_EXEC_ALLOW_LAN=1`; only set that
    once you understand the firewall state around that bridge (it is
    named "not loopback", not literally "the LAN").
@@ -100,10 +100,8 @@ cp configuration/hostexec/policy.example.toml ~/.config/autoos/exec/policy.toml 
     ```
 
     `--unregister` removes only entries this driver wrote: JSON/TOML
-    entries carry an `"x-autoos": "hostexec"` fingerprint (OpenHands
-    forbids extra keys, so there the url+header shape is compared
-    instead). The unit is removed only when it byte-matches what this
-    driver renders for the port and checkout path recorded in the
+    entries carry an `"x-autoos": "hostexec"` fingerprint. The unit is removed only when it
+    byte-matches what this driver renders for the port and checkout path recorded in the
     installed unit itself (its `Environment=AUTOOS_EXEC_PORT=` line and
     `ExecStart` script path) -- so a unit installed under a different port,
     or from a checkout that has since moved or been renamed, is still
@@ -121,11 +119,7 @@ cp configuration/hostexec/policy.example.toml ~/.config/autoos/exec/policy.toml 
     output). Codex stores only `bearer_token_env_var =
     "AUTOOS_EXEC_TOKEN"`, so export that from the token file before
     starting codex; qoder wiring is not automated yet (headless MCP use
-    unmeasured) -- see this README for manual steps. OpenHands is
-    skipped unless `AUTOOS_EXEC_BIND` (or the unit's
-    `~/.config/autoos/exec/hostexec.env` when the variable is unset)
-    contains a non-loopback address -- the docker bridge gateway address
-    -- since containers cannot reach a loopback-only broker. Then, as the operator:
+    unmeasured) -- see this README for manual steps. Then, as the operator:
 
     ```bash
     systemctl --user daemon-reload && systemctl --user enable --now autoos-hostexec.service
@@ -223,7 +217,7 @@ both write time and render time, so an injected `reason` or `argv`
 element can never forge terminal output or a fake extra log line:
 
 ```bash
-python3 tools/hostexec.py log --since 1h --actor openhands --decision deny
+python3 tools/hostexec.py log --since 1h --actor agentx --decision deny
 ```
 
 Argv is redacted before it is ever written to disk (`KEY=` where `KEY`
@@ -261,8 +255,7 @@ It does **not** ship, and this README is not asking you to build:
   log`'s own `prune()` as a plain function you (or a root-owned caller)
   can invoke;
 - hand-writing client configs -- the driver (step 6 above) sets the
-  `hostexec` entry in each client's own file (OpenHands
-  `agent_settings.mcp_config`, `opencode.json`, `~/.claude.json`,
+  `hostexec` entry in each client's own file (`opencode.json`, `~/.claude.json`,
   `~/.codex/config.toml`, qoder `mcp add-json`), backing each file up
   first. Filling in real tokens and hosts stays an operator step, taken
   outside this repository;

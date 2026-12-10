@@ -46,7 +46,7 @@ $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -DontStopOnIdleEnd
 # Register-ScheduledTask with -Force replaces the same-named task in place:
 # the second run reports the same single task, never a duplicate.
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
-    -Settings $settings -Description 'Resume the AutoOS AI stack (OmniRoute gateway + OpenHands container) after logon.' `
+    -Settings $settings -Description 'Resume the AutoOS AI stack (OmniRoute gateway + litellm + opencode serve) after logon.' `
     -Force | Out-Null
 Write-Host "Registered '$TaskName': logon trigger, runs Start-AutoOSStack.ps1."
 Write-Host 'Remove any time with: Register-AutoOSAutostart.ps1 -Unregister'

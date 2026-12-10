@@ -9,7 +9,7 @@
 #   systemctl --user enable --now autoos-stack.service
 #
 # Runs after the long-running units (gateway, litellm, opencode serve) and
-# resumes what they do not cover: the OpenHands container. Type=oneshot with
+# resumes whatever of them is down. Type=oneshot with
 # RemainAfterExit=yes so a second start is a no-op report, not a second
 # gateway; the launcher itself probes before starting anything.
 #
@@ -18,7 +18,7 @@
 # bridge needs OMNIGRAPH_TOKEN (a unit never sees what ~/.zshrc exports).
 # Optional (leading dash); only the path is here, never a value.
 [Unit]
-Description=Resume the AutoOS AI stack (OpenHands container + anything down)
+Description=Resume the AutoOS AI stack (anything down)
 After=network-online.target docker.service autoos-omniroute.service autoos-litellm.service autoos-opencode.service
 Wants=network-online.target
 

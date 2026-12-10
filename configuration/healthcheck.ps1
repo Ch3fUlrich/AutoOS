@@ -3,14 +3,13 @@
     Probe the AutoOS phone-reachable stack; log-only unless -Fix is passed.
 
 .DESCRIPTION
-    Checks four listeners and reports up/down:
+    Checks three listeners and reports up/down:
       :20128 OmniRoute gateway (/api/health must be 200)
-      :3000  OpenHands web UI (any HTTP answer counts)
       :4096  opencode serve (200 with creds, 401 without = still alive)
       :8777  AutoOS browser UI (only when you started it with setup.ps1 -Serve)
 
     Default mode only prints and appends to logs/healthcheck-<date>.log.
-    With -Fix, a down gateway or container is resumed via
+    With -Fix, a down gateway or opencode serve is resumed via
     configuration/autostart/Start-AutoOSStack.ps1. Nothing is installed,
     uninstalled, or overwritten in either mode.
 
@@ -54,17 +53,14 @@ function Test-AutoOSPort {
 }
 
 $gw = Test-AutoOSPort 20128 '/api/health'
-$oh = Test-AutoOSPort 3000 '/'
 $oc = Test-AutoOSPort 4096 '/'
 $ui = Test-AutoOSPort 8777 '/'
 
 $gwUp = ($gw -eq 200)
-$ohUp = ($oh -ne 0)
 $ocUp = ($oc -eq 200 -or $oc -eq 401)
 $uiUp = ($ui -ne 0)
 
 Write-AutoOSHealth "gateway :20128 -> $gw $(if ($gwUp) { 'up' } else { 'DOWN' })"
-Write-AutoOSHealth "openhands :3000 -> $oh $(if ($ohUp) { 'up' } else { 'DOWN' })"
 Write-AutoOSHealth "opencode :4096 -> $oc $(if ($ocUp) { 'up (401 = alive, needs credentials)' } else { 'DOWN' })"
 if ($uiUp) { Write-AutoOSHealth "autoos-ui :8777 -> $ui up" }
 else { Write-AutoOSHealth 'autoos-ui :8777 -> down (expected unless setup.ps1 -Serve is running)' }
@@ -84,16 +80,15 @@ if ($null -eq $py) {
     }
 }
 
-if ($Fix -and ((-not $gwUp) -or (-not $ohUp))) {
+if ($Fix -and ((-not $gwUp) -or (-not $ocUp))) {
     Write-AutoOSHealth '--fix: resuming via Start-AutoOSStack.ps1 ...'
     & (Join-Path $RepoRoot 'configuration\autostart\Start-AutoOSStack.ps1')
-} elseif ((-not $gwUp) -or (-not $ohUp) -or (-not $ocUp)) {
+} elseif ((-not $gwUp) -or (-not $ocUp)) {
     Write-AutoOSHealth 'log-only mode: nothing restarted (re-run with -Fix to resume).'
 }
 
 Write-Host ''
 Write-Host 'Human fallback:'
 Write-Host '  omniroute --no-open --port 20128   # gateway'
-Write-Host '  .\configuration\start-stack.ps1 -App openhands   # container'
 Write-Host '  opencode serve --hostname 127.0.0.1 --port 4096    # phone fallback (name your address in AUTOOS_OPENCODE_HOST; no wildcard)'
 Write-Host '  .\setup.ps1 -Serve -Bind 0.0.0.0   # browser UI (needs elevation, shows a token)'

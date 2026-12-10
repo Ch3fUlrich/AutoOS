@@ -7,14 +7,14 @@
      (starts it in the background when needed).
   2. Requires $env:AUTOOS_OMNIROUTE_KEY (client key from the OmniRoute
      dashboard -> api-manager). Pass -App to launch it wired:
-     opencode | nvim | openhands
+     opencode | nvim | opencode-serve
 
 .EXAMPLE
   $env:AUTOOS_OMNIROUTE_KEY = 'sk-...'
   .\configuration\start-stack.ps1 -App opencode
 #>
 [CmdletBinding()]
-param([ValidateSet('opencode', 'nvim', 'openhands', 'opencode-serve', 'none')][string]$App = 'none')
+param([ValidateSet('opencode', 'nvim', 'opencode-serve', 'none')][string]$App = 'none')
 
 $ErrorActionPreference = 'Stop'
 $Gateway = 'http://127.0.0.1:20128'
@@ -256,25 +256,6 @@ if ($null -eq $Key) { exit 1 }
 $env:AUTOOS_OMNIROUTE_KEY = $Key
 # END key-block
 
-function New-FileBackup {
-    # <file>.autoos-backup-<stamp>, and the path it returns. The stamp has
-    # whole-second resolution and Copy-Item -Force would let a second backup in
-    # the same second replace the first: the user's ORIGINAL gone. On a name
-    # clash this appends -1, -2, ... (the same rule as Copy-AutoOSBackup in
-    # lib\windows\AutoOS.Install.psm1, which this standalone launcher does not
-    # import). -Stamp exists so a test can force the clash.
-    param(
-        [Parameter(Mandatory)][string]$Path,
-        [string]$Stamp = (Get-Date -Format 'yyyyMMdd-HHmmss')
-    )
-    $base = "$Path.autoos-backup-$Stamp"
-    $backup = $base
-    $n = 0
-    while (Test-Path -LiteralPath $backup) { $n++; $backup = "$base-$n" }
-    Copy-Item -LiteralPath $Path -Destination $backup
-    $backup
-}
-
 function Test-Gateway {
     # /api/health, not /v1/models: the latter 401s for a normal client key in
     # this build, so probing it would call a healthy gateway "down" forever.
@@ -343,111 +324,12 @@ Write-Host "Gateway OK on $Gateway"
 switch ($App) {
     'opencode'  { & opencode }
     'nvim'      { & nvim }
-    'openhands' {
-        # Docker Desktop must be running; the container reaches the gateway via
-        # host.docker.internal. Image name is the current upstream one (the old
-        # docker.all-hands.dev registry is gone). The sandbox/agent-server image
-        # is chosen by OpenHands itself on first conversation - do not pin it.
-        # The client key is exported and inherited with `-e LLM_API_KEY` (no
-        # value on the command line, so `ps` never shows it).
-        # User settings drift newer than the image (measured 2026-09-23:
-        # agent-canvas 1.20 writes agent_settings.schema_version 6 + an
-        # `enabled` key on every MCP server, while the
-        # docker.openhands.dev/openhands/openhands:latest image supports
-        # version 4 and rejects `enabled` with extra_forbidden -> every
-        # /api settings route 500s. Repair in place (with a backup, never
-        # a delete): clamp the version DOWN to 4 (older payloads keep
-        # theirs so the image's own migrations still run) and strip the
-        # `enabled` keys. Unparseable files still move aside - OpenHands
-        # regenerates. NOTE: the version lives under agent_settings, NOT
-        # top-level schema_version (top stays 2-3 on both good and bad
-        # files, so checking the top level misses the breakage).
-        $ohSettings = Join-Path $env:USERPROFILE '.openhands\settings.json'
-        if (Test-Path $ohSettings) {
-            try {
-                $ohJson = Get-Content $ohSettings -Raw -Encoding utf8 | ConvertFrom-Json
-                $ohAgentVer = $ohJson.agent_settings.schema_version
-                $ohHasEnabled = @($ohJson.agent_settings.mcp_config.PSObject.Properties.Value |
-                    Where-Object { $_.PSObject.Properties.Name -contains 'enabled' }).Count -gt 0
-                $ohNum = 0
-                if ("$ohAgentVer" -match '^\d+$') { $ohNum = [int]"$ohAgentVer" }
-                if ($ohNum -gt 4 -or $ohHasEnabled) {
-                    $backup = New-FileBackup -Path $ohSettings
-                    if ($ohNum -gt 4) { $ohJson.agent_settings.schema_version = 4 }
-                    foreach ($srv in @($ohJson.agent_settings.mcp_config.PSObject.Properties.Value)) {
-                        if ($null -ne $srv.PSObject.Properties['enabled']) { $srv.PSObject.Properties.Remove('enabled') }
-                    }
-                    # BOM-free on every host: PS 5.1 Set-Content -Encoding
-                    # utf8 emits a BOM, which breaks the container's json
-                    # parse (asserts no BOM).
-                    [IO.File]::WriteAllText($ohSettings, ($ohJson | ConvertTo-Json -Depth 20), [Text.UTF8Encoding]::new($false))
-                    Write-Host "Repaired OpenHands settings (agent_settings.schema_version $ohAgentVer -> $($ohJson.agent_settings.schema_version), stripped enabled keys). Backup: $backup."
-                }
-            } catch {
-                $backup = New-FileBackup -Path $ohSettings
-                Remove-Item $ohSettings -Force
-                Write-Host "Unparseable OpenHands settings moved aside to $backup."
-            }
-        }
-        # Re-project the tier profiles from the spec on every start: a rotated
-        # key, a re-curated spec, or a hand edit converges back automatically.
-        # Scoped Continue: under Stop, 5.1 turns the child python's stderr
-        # into a terminating error even when captured.
-        $syncPy = Get-Command python, py -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($syncPy) {
-            $prevAction = $ErrorActionPreference
-            try {
-                $ErrorActionPreference = 'Continue'
-                $syncOut = & $syncPy.Source (Join-Path (Split-Path -Parent $PSScriptRoot) 'tools\sync-openhands-profiles.py') --openhands-dir (Join-Path $env:USERPROFILE '.openhands') 2>&1
-                foreach ($line in $syncOut) { Write-Host $line }
-                if ($LASTEXITCODE -ne 0) { Write-Host 'tier profile sync reported a problem - continuing with existing profiles' }
-            } finally { $ErrorActionPreference = $prevAction }
-        } else {
-            Write-Host 'python not found - tier profile sync skipped (the installer covers it)'
-        }
-        $existing = (& docker ps -a --format '{{.Names}}' 2>$null) -join "`n"
-        if ($existing -match '(?m)^openhands-app$') {
-            $running = (& docker ps --format '{{.Names}}' 2>$null) -join "`n"
-            if ($running -notmatch '(?m)^openhands-app$') { & docker start openhands-app | Out-Null }
-        } else {
-            # Fresh create: the LLM_* env is the container's FIRST impression
-            # (read before settings.json exists), so it must already be the
-            # gateway tier - otherwise the first-run UI shows no usable agent
-            # until a reinstall. Key via inherited env (never argv, never ps).
-            $env:LLM_API_KEY = $Key
-            # Detached, no -it: -it fails without a TTY (non-interactive shells)
-            # and foreground -it never returns, so the URL line below would lie.
-            & docker run -d --rm `
-                -e LLM_MODEL=openai/l1-orchestrator `
-                -e LLM_API_KEY `
-                -e LLM_BASE_URL="http://host.docker.internal:20128/v1" `
-                -e LOG_ALL_EVENTS=true `
-                -p 3000:3000 `
-                -v /var/run/docker.sock:/var/run/docker.sock `
-                -v "$env:USERPROFILE\.openhands:/.openhands" `
-                --add-host host.docker.internal:host-gateway `
-                --name openhands-app `
-                docker.openhands.dev/openhands/openhands:latest | Out-Null
-            Remove-Item Env:LLM_API_KEY -ErrorAction SilentlyContinue
-        }
-        # No URL line without a probe behind it (the old script printed the URL
-        # even when -it had failed to start anything).
-        $deadline = (Get-Date).AddSeconds(180)
-        $up = $false
-        while ((Get-Date) -lt $deadline) {
-            try {
-                if ((Invoke-WebRequest -Uri 'http://127.0.0.1:3000/' -UseBasicParsing -TimeoutSec 5).StatusCode -eq 200) { $up = $true; break }
-            } catch { Start-Sleep 5 }
-        }
-        if (-not $up) { Write-Host 'OpenHands did not answer on :3000 - see: docker logs openhands-app'; exit 1 }
-        Write-Host 'OpenHands UI: http://localhost:3000'
-    }
     'opencode-serve' {
         . (Join-Path $PSScriptRoot 'opencode-bind.ps1')
         # AUTOOS_OPENCODE_HOST is validated before probing or spawning.
         $ocHost = Get-AutoOSOpencodeHost
         $ocAuthority = if ($ocHost.Contains(':')) { "[$ocHost]" } else { $ocHost }
-        # Phone fallback UI (docs/openhands-runbook.md rung 2): resume when
+        # Phone UI: resume when
         # down, no-op when up. 401 without pairing credentials = alive.
         $ocUp = $false
         try { $ocUp = (Invoke-WebRequest -Uri "http://${ocAuthority}:4096/" -UseBasicParsing -TimeoutSec 5).StatusCode -in 200, 401 }

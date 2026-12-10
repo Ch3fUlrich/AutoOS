@@ -12,10 +12,8 @@ git-ignored, only the template is tracked.
 | `omniroute/apply.sh` / `apply.ps1` | Registers providers + (re)creates combos | you, once after keys are in |
 | `start-stack.sh` / `start-stack.ps1` | Starts OmniRoute if needed, then an app wired to it | you |
 | `autostart/` | Opt-in resume after reboot (scheduled task / systemd unit + launcher) | you, once |
-| `healthcheck.sh` / `healthcheck.ps1` | Probe `:20128` `:3000` `:4096` `:8777`; log-only, `--fix`/`-Fix` resumes | you |
+| `healthcheck.sh` / `healthcheck.ps1` | Probe `:20128` `:4096` `:8777`; log-only, `--fix`/`-Fix` resumes | you |
 | `litellm/` | The manual fallback router (off by default) | `setup.*` when LiteLLM is ticked |
-| `openhands/config.toml` | OpenHands LLM profiles (dev path); docker path uses env. Token windows are synced from `catalog/ide-models.json` | OpenHands |
-| `openhands/tier-profiles.json` | OpenHands tier profile spec; its ORDER is the push priority (the app keeps 10). Token windows synced from `catalog/ide-models.json` | `start-stack.*`, the installers |
 | `hostexec/policy.example.toml` | Template for the hostexec deny-list broker's policy — copy elsewhere and fill in, never edit in place | `tools/hostexec.py check\|serve` (real policy lives outside this repo) |
 | `hostexec/README.md` | What hostexec is (a deny-list + audit boundary, NOT containment), quick start, the rule table | you, before enabling it — see the file |
 
@@ -108,7 +106,7 @@ it after moving the checkout or upgrading node:
 | `autoos-omniroute` | `omniroute serve` (notify + watchdog) | `0.0.0.0:20128` |
 | `autoos-litellm` | `configuration/litellm/start-litellm.sh --foreground` | `127.0.0.1:4000` |
 | `autoos-opencode` | `configuration/autostart/run-opencode-serve.sh` | `127.0.0.1:4096` by default (`AUTOOS_OPENCODE_HOST` names another address; a wildcard is refused) |
-| `autoos-stack` | `Start-AutoOSStack.sh` (oneshot: OpenHands container, anything down) | - |
+| `autoos-stack` | `Start-AutoOSStack.sh` (oneshot: anything down) | - |
 
 A service somebody started by hand keeps running: its unit is enabled (it
 takes over at the next boot) but not started, unless `--takeover`. The
@@ -121,7 +119,7 @@ then `systemctl --user enable --now autoos-stack.service`.
 AutoOS `--serve` never autostarts (its token is random per run). Registration
 is idempotent: re-running reports unchanged units as skipped. Health:
 `healthcheck.sh` / `healthcheck.ps1` (log-only; `--fix` / `-Fix` resumes the
-gateway, litellm, OpenHands and opencode serve). Windows: prefer the
+gateway, litellm and opencode serve). Windows: prefer the
 `.ps1` - Git Bash `curl` cannot reach IPv4-only loopback listeners on some
 boxes and would report them down.
 

@@ -8,7 +8,7 @@
 #   systemctl --user daemon-reload && systemctl --user enable --now autoos-hostexec.service
 #
 # Usage:
-#   install.sh [--dry-run] [--clients openhands,claude,codex,opencode,qoder]
+#   install.sh [--dry-run] [--clients claude,codex,opencode,qoder]
 #              [--unit] [--unregister]
 #
 #   --dry-run    print every action, write nothing.
@@ -25,7 +25,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TEMPLATE="$REPO/configuration/hostexec/autoos-hostexec.service"
 UNIT_NAME="autoos-hostexec.service"
-KNOWN_CLIENTS="openhands claude codex opencode qoder"
+KNOWN_CLIENTS="claude codex opencode qoder"
 
 DRY_RUN=0
 UNIT_ONLY=0
@@ -51,7 +51,7 @@ Usage: install.sh [--dry-run] [--clients a,b,...] [--unit] [--unregister]
 
   --dry-run    print every action, write nothing.
   --clients    comma-separated list of clients to wire
-               (any of openhands,claude,codex,opencode,qoder; default: none).
+               (any of claude,codex,opencode,qoder; default: none).
   --unit       install the systemd USER unit file only; ignore --clients.
   --unregister remove only the hostexec entries/unit this driver writes.
 
@@ -378,7 +378,6 @@ json_candidate() {
 import json, os, sys
 
 PARENTS = {
-    "openhands": ["agent_settings", "mcp_config"],
     "claude": ["mcpServers"],
     "opencode": ["mcp"],
 }
@@ -441,11 +440,8 @@ def main(argv):
             entry["type"] = etype
         entry["url"] = url
         entry["headers"] = {"Authorization": "Bearer " + token}
-        if client != "openhands":
-            # Fingerprint: only this driver writes x-autoos=hostexec.
-            # OpenHands schema forbids extra keys, so it is excluded there
-            # (remove compares url+header shape instead).
-            entry["x-autoos"] = "hostexec"
+        # Fingerprint: only this driver writes x-autoos=hostexec.
+        entry["x-autoos"] = "hostexec"
         current = node.get("hostexec")
         popped = False
         if isinstance(current, dict) and "enabled" in current:
@@ -462,20 +458,8 @@ def main(argv):
         else:
             cur = node.get("hostexec")
             ours = False
-            if client == "openhands":
-                # No marker key (schema forbids it): compare url+header
-                # shape to what the driver would write.
-                if isinstance(cur, dict) and cur.get("url") == url:
-                    headers = cur.get("headers")
-                    if (isinstance(headers, dict) and len(headers) == 1
-                            and isinstance(headers.get("Authorization"), str)
-                            and headers["Authorization"].startswith("Bearer ")
-                            and len(headers["Authorization"]) > len("Bearer ")
-                            and set(cur.keys()) <= {"url", "headers"}):
-                        ours = True
-            else:
-                if isinstance(cur, dict) and cur.get("x-autoos") == "hostexec":
-                    ours = True
+            if isinstance(cur, dict) and cur.get("x-autoos") == "hostexec":
+                ours = True
             if not ours:
                 # Foreign entry: leave untouched, report separately.
                 with open(out, "w", encoding="utf-8") as fh:
@@ -641,95 +625,6 @@ sys.exit(main(sys.argv))
 PYEOF
 }
 
-# effective_bind: AUTOOS_EXEC_BIND the same way tools/hostexec/server.py
-# does (parse_bind default 127.0.0.1), plus the unit's env file
-# ~/.config/autoos/exec/hostexec.env when the variable is unset (systemd
-# provides it via EnvironmentFile). Prints the raw comma-separated value.
-effective_bind() {
-    if [[ -n "${AUTOOS_EXEC_BIND+x}" ]]; then
-        printf '%s' "${AUTOOS_EXEC_BIND}"
-        return 0
-    fi
-    local envfile="$HOME/.config/autoos/exec/hostexec.env" line val="" v
-    if [[ -f "$envfile" ]]; then
-        while IFS= read -r line || [[ -n "$line" ]]; do
-            # Strip leading whitespace, optional "export ", comments handled below.
-            v="$line"
-            v="${v#"${v%%[![:space:]]*}"}"
-            case "$v" in
-                ""|\#*) continue ;;
-            esac
-            case "$v" in
-                export[[:space:]]*) v="${v#export}"; v="${v#"${v%%[![:space:]]*}"}" ;;
-            esac
-            case "$v" in
-                AUTOOS_EXEC_BIND=*)
-                    v="${v#AUTOOS_EXEC_BIND=}"
-                    # Strip trailing comment (simple: space+#) and whitespace/quotes.
-                    v="${v%%#*}"
-                    v="${v%"${v##*[![:space:]]}"}"
-                    v="${v#"${v%%[![:space:]]*}"}"
-                    case "$v" in
-                        \"*\") v="${v#\"}"; v="${v%\"}" ;;
-                        \'*\') v="${v#\'}"; v="${v%\'}" ;;
-                    esac
-                    val="$v"
-                    ;;
-            esac
-        done < "$envfile"
-        if [[ -n "$val" ]]; then
-            printf '%s' "$val"
-            return 0
-        fi
-    fi
-    printf '127.0.0.1'
-}
-
-# is_loopback_addr <addr>: same loopback notion as server.py (localhost,
-# 127/8, ::1). Everything else (0.0.0.0, bridge gateway, LAN) is non-loopback.
-is_loopback_addr() {
-    local a="$1"
-    a="${a#"${a%%[![:space:]]*}"}"
-    a="${a%"${a##*[![:space:]]}"}"
-    case "$a" in
-        \"*\") a="${a#\"}"; a="${a%\"}" ;;
-        \'*\') a="${a#\'}"; a="${a%\'}" ;;
-    esac
-    case "$a" in
-        localhost|127.*|::1|'[::1]') return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
-# bind_has_non_loopback <bind>: true when any comma-separated address is
-# non-loopback (docker bridge gateway address). Empty bind has none.
-bind_has_non_loopback() {
-    local bind="$1" part
-    local IFS=','
-    read -ra parts <<< "$bind"
-    for part in "${parts[@]}"; do
-        part="${part#"${part%%[![:space:]]*}"}"
-        part="${part%"${part##*[![:space:]]}"}"
-        [[ -z "$part" ]] && continue
-        if ! is_loopback_addr "$part"; then
-            return 0
-        fi
-    done
-    return 1
-}
-
-wire_openhands() {
-    local bind
-    bind="$(effective_bind)"
-    if ! bind_has_non_loopback "$bind"; then
-        say "openhands: skipped: broker bind is loopback-only; set AUTOOS_EXEC_BIND to the docker bridge gateway address so containers can reach the broker (containers cannot reach 127.0.0.1)"
-        return 0
-    fi
-    wire_json_client openhands "$HOME/.openhands/settings.json" \
-        "http://host.docker.internal:${PORT}/mcp" "" || return 1
-    return 0
-}
-
 wire_claude() {
     wire_json_client claude "$HOME/.claude.json" "$(loopback_url)" "http" || return 1
     return 0
@@ -772,7 +667,6 @@ wire_qoder() {
 # wire_client <client>: set up one client's hostexec entry.
 wire_client() {
     case "$1" in
-        openhands) wire_openhands ;;
         claude) wire_claude ;;
         codex) wire_codex ;;
         opencode) wire_opencode ;;
@@ -806,15 +700,12 @@ apply_remove_candidate() {
 }
 
 # remove_json_client <client> <file>: drop only the driver's own hostexec
-# entry (fingerprint: x-autoos marker, or url+header shape for openhands).
+# entry (fingerprint: the x-autoos marker).
 # No token needed -- removal names the key, not the value.
 remove_json_client() {
     local client="$1" file="$2" expected_url
     local cand rc=0 status=""
-    case "$client" in
-        openhands) expected_url="http://host.docker.internal:${PORT}/mcp" ;;
-        *) expected_url="$(loopback_url)" ;;
-    esac
+    expected_url="$(loopback_url)"
     cand="$(new_tmp)"
     status="$(json_candidate remove "$file" "$client" "$expected_url" "" "$cand")" || rc=$?
     if (( rc != 0 )); then
@@ -823,10 +714,6 @@ remove_json_client() {
     fi
     apply_remove_candidate "$client" "$file" "$status" "$cand" "hostexec entry" || return 1
     return 0
-}
-
-remove_openhands() {
-    remove_json_client openhands "$HOME/.openhands/settings.json" || return 1
 }
 
 remove_claude() {
@@ -902,7 +789,6 @@ remove_unit() {
 
 remove_client() {
     case "$1" in
-        openhands) remove_openhands ;;
         claude) remove_claude ;;
         codex) remove_codex ;;
         opencode) remove_opencode ;;

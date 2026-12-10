@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Resume the AutoOS AI stack: gateway + litellm + opencode serve + OpenHands.
+# Resume the AutoOS AI stack: gateway + litellm + opencode serve.
 #
 # Run by the autoos-stack systemd user unit (register-autostart.sh), by
 # healthcheck.sh --fix, or by hand after a reboot. Each service that has a
@@ -40,13 +40,13 @@ serve_ok() {
 mkdir -p "$STATE_DIR"
 
 # 0. The docker AI stack (server profile, ai-stack.sh migrate) owns the
-#    gateway, opencode serve and OpenHands: resume it (a no-op for running
-#    containers) and skip the native branches for those three.
+#    gateway and opencode serve: resume it (a no-op for running
+#    containers) and skip the native branches for those.
 AI_STACK="$ROOT/configuration/docker/ai-stack/ai-stack.sh"
 IN_DOCKER=0
 if bash "$AI_STACK" is-active >/dev/null 2>&1; then
     IN_DOCKER=1
-    echo "Docker AI stack owns the gateway, opencode serve and OpenHands - resuming it."
+    echo "Docker AI stack owns the gateway and opencode serve - resuming it."
     bash "$AI_STACK" up || echo "Docker AI stack did not fully come up - see: $AI_STACK status"
 fi
 
@@ -99,26 +99,7 @@ else
         || echo "LiteLLM proxy did not answer - see $STATE_DIR/litellm.log"
 fi
 
-# 3. OpenHands container: restart only when it exists and is not running.
-#    (Created with --restart unless-stopped, so docker itself resumes it at
-#    boot; this covers a container stopped by hand or an older --rm one.)
-if [[ $IN_DOCKER -eq 1 ]]; then
-    :
-elif ! command -v docker >/dev/null; then
-    echo "docker is not on PATH - skipping the OpenHands container."
-else
-    if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx 'openhands-app'; then
-        echo "OpenHands container already running - nothing to do."
-    elif docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx 'openhands-app'; then
-        echo "Restarting the stopped openhands-app container..."
-        docker start openhands-app >/dev/null
-        echo "OpenHands UI should answer on http://localhost:3000 shortly."
-    else
-        echo "No openhands-app container yet - first boot: ./configuration/start-stack.sh openhands"
-    fi
-fi
-
-# 4. opencode serve on :4096 (password-protected web UI for the phone).
+# 3. opencode serve on :4096 (password-protected web UI for the phone).
 if [[ $IN_DOCKER -eq 1 ]]; then
     :
 elif serve_ok; then
