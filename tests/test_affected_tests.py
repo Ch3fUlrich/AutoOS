@@ -100,7 +100,6 @@ PY
     assert_contains "$out" "opus-4-6"
 fi
 
-# A profile file is named after the route it carries: the id follows a `-`.
 if it "a case naming the profile file the route generates"; then
     assert_contains "$out" "omniroute-l1-orchestrator.json"
 fi
@@ -186,7 +185,6 @@ HEREDOC_PS_CASE = "the here-string case that asserts after the closing quote"
 PHANTOM_PS_CASE = "phantom SambaNova is not a real case"
 LONGER_ID_CASE = "the l1-orchestrator-clean route drops the dead leg"
 LITE_ONLY_CASE = "a case naming only the lite flash model"
-PROFILE_CASE = "a case naming the profile file the route generates"
 ZERO_TOKEN_CASE = "✓ ✗ ✗"
 COMMA_CASE = "✓ ✗, ✗"
 UNBAL_PHANTOM_CASE = "phantom opus-4-6 the fallback lets through"
@@ -431,6 +429,12 @@ class FixtureTests(unittest.TestCase):
 
     def tool(self, *args):
         return run_tool(list(args) + ["--root", str(self.root)])
+
+    def test_a_boundary_tightening_keeps_the_case_naming_a_profile_the_route_makes(self):
+        # A boundary rejecting a leading `-` would hide `omniroute-<id>.json` from a flip of
+        # that route - a miss. Fixture-pinned: no real suite names a dash-prefixed id any more.
+        hit = affected_in("sh", self.root, ["l1-orchestrator"])
+        self.assertIn("a case naming the profile file the route generates", hit)
 
     def test_an_id_in_a_test_name_is_a_hit(self):
         result = self.tool("l1-orchestrator", "--format", "filter")
@@ -736,18 +740,6 @@ class RealRepoTests(unittest.TestCase):
                 self.assertTrue(any(x.lower() in t.name.lower() for x in terms),
                                 "real %s case %r is not reachable by %r"
                                 % (t.runner, t.name, terms))
-
-    def test_a_boundary_tightening_keeps_the_case_naming_a_profile_the_route_makes(self):
-        # A case naming `omniroute-l1-orchestrator.json`, the profile file this route
-        # generates. A boundary that also rejected a leading `-` would hide such a
-        # case from a flip of the very route it covers - a miss, which the tool's own
-        # contract does not allow. A fixture carries the case: no real suite names a
-        # dash-prefixed route id any more, so the real repo cannot pin this.
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            make_fixture(root)
-            hit = affected_in("sh", root, ["l1-orchestrator"])
-        self.assertIn(PROFILE_CASE, hit)
 
     def test_a_boundary_tightening_drops_only_the_case_naming_a_longer_id(self):
         # This one mentions `l1-orchestrator-clean`, a different route, in a comment
