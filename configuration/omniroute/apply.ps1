@@ -216,8 +216,7 @@ if (Test-Gateway) { Write-Host "Gateway OK on $Gateway" }
 # single source of truth for which api-keys.yml name maps to which OmniRoute
 # provider id and for the provider-specific connection data. catalog\providers.json
 # is deleted (task A5e); catalog\ai-registry.json is the only provider source.
-# apply.sh
-# reads the same registry file, so the two scripts cannot drift. Only
+# Both apply scripts honour AUTOOS_REGISTRY_FILE for an alternate registry. Only
 # providers with an omniroute_id are registered: meta (unregistered
 # 2026-09-23, openrouter-first, no combo leg) and the omniroute client key
 # carry none and are skipped, exactly as before. A provider every one of
@@ -289,7 +288,7 @@ function ConvertFrom-AutoOSRegistryJson {
 
 function Get-AutoOSProviderMap {
     param([string]$CatalogPath)
-    $doc = ConvertFrom-AutoOSRegistryJson -Text (Get-Content $CatalogPath -Raw -Encoding utf8)
+    $doc = ConvertFrom-AutoOSRegistryJson -Text (Get-Content -LiteralPath $CatalogPath -Raw -Encoding utf8)
     $providers = $doc.providers
     $routes = if ($doc.PSObject.Properties['routes']) { $doc.routes } else { $null }
 
@@ -386,7 +385,8 @@ function Get-AutoOSProviderMap {
     }
     [pscustomobject]@{ Map = $map; Data = $data; Skipped = @($skipped) }
 }
-$registry = Get-AutoOSProviderMap (Join-Path $Root 'catalog\ai-registry.json')
+$RegistryFile = if ($env:AUTOOS_REGISTRY_FILE) { $env:AUTOOS_REGISTRY_FILE } else { Join-Path $Root 'catalog\ai-registry.json' }
+$registry = Get-AutoOSProviderMap $RegistryFile
 
 # --- Management REST (local gateway) -----------------------------------------
 # The management API accepts the machine loopback token the local CLI sends
@@ -434,7 +434,7 @@ function Invoke-AutoOSGateway {
 # from the registry - the map above only carries what registration needs.
 $ProviderBase = @{}
 try {
-    $regDoc = ConvertFrom-AutoOSRegistryJson -Text (Get-Content (Join-Path $Root 'catalog\ai-registry.json') -Raw -Encoding utf8)
+    $regDoc = ConvertFrom-AutoOSRegistryJson -Text (Get-Content -LiteralPath $RegistryFile -Raw -Encoding utf8)
     foreach ($p in $regDoc.providers.PSObject.Properties) {
         $e = $p.Value
         if ($e.PSObject.Properties['omniroute_id'] -and $e.omniroute_id -and

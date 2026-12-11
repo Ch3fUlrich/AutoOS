@@ -1,0 +1,12 @@
+{
+  "providers": {
+    "meta": {},
+    "meta_api": {"omniroute_id": "meta-api", "key_name": "meta", "available": true},
+    "google_ai_studio": {"omniroute_id": "gemini", "available": true},
+    "groq": {"omniroute_id": "groq", "available": true, "provider_data": {"customUserAgent": "curl/8.7.1"}},
+    "omniroute": {}
+  },
+  "routes": {
+    "registration": {"legs": ["meta_api/test-model", "gemini/test-model", "groq/test-model"]}
+  }
+}

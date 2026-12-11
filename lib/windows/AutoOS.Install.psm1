@@ -3459,32 +3459,6 @@ function Invoke-AutoOSPostInstall {
     Install-AutoOSProfileGuard -Component $Component -Documents $Documents -DryRun:$script:DryRun -Backup { param($Path) Copy-AutoOSBackup -Path $Path }
 }
 
-Export-ModuleMember -Function `
-    Initialize-AutoOSInstaller, Get-AutoOSAnswer, Get-AutoOSOmnigraphBaseUrl, Invoke-AutoOSProcess, Add-AutoOSPathEntry,
-    Test-AutoOSLocalGateway, Get-AutoOSHostConfigPath, ConvertTo-AutoOSHostName,
-    Get-AutoOSHostName, Get-AutoOSClientKeyField, Get-AutoOSClientKey,
-    Read-AutoOSSecretsFile, Read-AutoOSApiSecrets, Resolve-AutoOSOllamaBaseUrl,
-    Get-AutoOSMcpPackage, Get-AutoOSSerenaExcludedTools, Get-AutoOSIdeModel,
-    Register-AutoOSMcpServer, Enable-AutoOSProjectMcpServer, Get-AutoOSMcpServerNames,
-    Write-AutoOSOmnigraphReadiness, Set-AutoOSOmnigraphEnv, Protect-AutoOSUserFile, Copy-AutoOSBackup, ConvertTo-AutoOSCanonicalJson,
-    Test-AutoOSInstalled, Get-AutoOSInstalledComponents, Install-AutoOSComponent, Invoke-AutoOSPostInstall,
-    Add-AutoOSGitToPath, Set-AutoOSGitConfig, Add-AutoOSCondaToPath, New-AutoOSCondaEnv, Install-AutoOSNerdFont,
-    Install-AutoOSHerdr, Install-AutoOSClaudeAutostart, Install-AutoOSCostGate,
-    Write-AutoOSClaudeHostReadiness, Install-AutoOSPoshTheme, Add-AutoOSProfileLine,
-    Install-AutoOSWindhawkMods, Install-AutoOSAgentSkills, Set-AutoOSAntigravityMcp,
-    Register-AutoOSAntigravityMcpServer, Install-AutoOSMcpSerena, Set-AutoOSSerenaExclusions, Install-AutoOSMcpGraphify,
-    Install-AutoOSMcpPlaywright, Install-AutoOSMcpContext7,
-    Set-AutoOSOpenCodeConfig, Get-AutoOSLegacyModels, Test-AutoOSOpenCodeV2, ConvertFrom-AutoOSJsonc, Sync-AutoOSSkillDirs, Sync-AutoOSAgentSkillTargets,
-    Install-AutoOSLitellm, Set-AutoOSClaudeGateway, Set-AutoOSOmniRouteCliKey, Set-AutoOSApiKeyEnv, Install-AutoOSQoderCli, Install-AutoOSOmniRouteRouting,
-    Set-AutoOSQoderMcp, Set-AutoOSCodexSpawnerMcp,
-    Install-AutoOSNeovim, Install-AutoOSLazyVim, Enable-AutoOSSidekickExtra,
-    Invoke-AutoOSScriptProvider,
-    Install-AutoOSOllamaModelQwen34B, Install-AutoOSOllamaModelQwen317B, Install-AutoOSOllamaModelQwenCoder7B,
-    Install-AutoOSOterm, Set-AutoOSZcodeGatewayEnv
-
-# NOTE: defined after the Export-ModuleMember list above on purpose - new code is
-# appended at the end of this file, and a function defined after an export is not
-# exported until a later Export-ModuleMember names it (see the trailing call below).
 function Set-AutoOSZcodeGatewayEnv {
     <#
       .SYNOPSIS Report where the ZCode server bundle lives; installs nothing here.
@@ -3519,3 +3493,26 @@ function Set-AutoOSZcodeGatewayEnv {
     }
     Write-AutoOSLine 'Nothing was changed on this Windows host: no file, no environment variable, no credentials copied.' -Level muted
 }
+
+Export-ModuleMember -Function `
+    Initialize-AutoOSInstaller, Get-AutoOSAnswer, Get-AutoOSOmnigraphBaseUrl, Invoke-AutoOSProcess, Add-AutoOSPathEntry,
+    Test-AutoOSLocalGateway, Get-AutoOSHostConfigPath, ConvertTo-AutoOSHostName,
+    Get-AutoOSHostName, Get-AutoOSClientKeyField, Get-AutoOSClientKey,
+    Read-AutoOSSecretsFile, Read-AutoOSApiSecrets, Resolve-AutoOSOllamaBaseUrl,
+    Get-AutoOSMcpPackage, Get-AutoOSSerenaExcludedTools, Get-AutoOSIdeModel,
+    Register-AutoOSMcpServer, Enable-AutoOSProjectMcpServer, Get-AutoOSMcpServerNames,
+    Write-AutoOSOmnigraphReadiness, Set-AutoOSOmnigraphEnv, Protect-AutoOSUserFile, Copy-AutoOSBackup, ConvertTo-AutoOSCanonicalJson,
+    Test-AutoOSInstalled, Get-AutoOSInstalledComponents, Install-AutoOSComponent, Invoke-AutoOSPostInstall,
+    Add-AutoOSGitToPath, Set-AutoOSGitConfig, Add-AutoOSCondaToPath, New-AutoOSCondaEnv, Install-AutoOSNerdFont,
+    Install-AutoOSHerdr, Install-AutoOSClaudeAutostart, Install-AutoOSCostGate,
+    Write-AutoOSClaudeHostReadiness, Install-AutoOSPoshTheme, Add-AutoOSProfileLine,
+    Install-AutoOSWindhawkMods, Install-AutoOSAgentSkills, Set-AutoOSAntigravityMcp,
+    Register-AutoOSAntigravityMcpServer, Install-AutoOSMcpSerena, Set-AutoOSSerenaExclusions, Install-AutoOSMcpGraphify,
+    Install-AutoOSMcpPlaywright, Install-AutoOSMcpContext7,
+    Set-AutoOSOpenCodeConfig, Get-AutoOSLegacyModels, Test-AutoOSOpenCodeV2, ConvertFrom-AutoOSJsonc, Sync-AutoOSSkillDirs, Sync-AutoOSAgentSkillTargets,
+    Install-AutoOSLitellm, Set-AutoOSClaudeGateway, Set-AutoOSOmniRouteCliKey, Set-AutoOSApiKeyEnv, Install-AutoOSQoderCli, Install-AutoOSOmniRouteRouting,
+    Set-AutoOSQoderMcp, Set-AutoOSCodexSpawnerMcp,
+    Install-AutoOSNeovim, Install-AutoOSLazyVim, Enable-AutoOSSidekickExtra,
+    Invoke-AutoOSScriptProvider,
+    Install-AutoOSOllamaModelQwen34B, Install-AutoOSOllamaModelQwen317B, Install-AutoOSOllamaModelQwenCoder7B,
+    Install-AutoOSOterm, Set-AutoOSZcodeGatewayEnv
