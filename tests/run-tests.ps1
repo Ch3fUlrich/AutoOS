@@ -7781,15 +7781,9 @@ Test-Case 't3-reviewer fences and tier depth: only t1 spawns, t3 spawns nothing'
     Assert-True ($null -ne $agents.'l1-orchestrator') 'l1-orchestrator agent missing'
     Assert-True ($null -ne $agents.'l2-worker') 'l2-worker agent missing'
     Assert-True ($null -ne $agents.'t3-reviewer') 't3-reviewer agent missing'
-    # t1 may launch l2-worker and nothing else (deny-all first, narrow
-    # allow last — last matching rule wins).
+    # Push/merge fences follow the spawn rules (37b74e8b). Check each action's order below.
     $t1 = @($agents.'l1-orchestrator'.permissions)
-    Assert-Equal $t1[0].action 'subagent'; Assert-Equal $t1[0].resource '*'; Assert-Equal $t1[0].effect 'deny'
-    Assert-Equal $t1[-1].resource 'l2-worker'; Assert-Equal $t1[-1].effect 'allow'
-    # t2 may launch t3-reviewer and nothing else.
     $t2 = @($agents.'l2-worker'.permissions)
-    Assert-Equal $t2[0].effect 'deny'
-    Assert-Equal $t2[-1].resource 't3-reviewer'; Assert-Equal $t2[-1].effect 'allow'
     # t3 is a leaf: subagent deny-all, no allow rule. It reads and runs
     # checks (read/grep/glob/shell allow) but never edits, writes or spawns
     # (deny) — a tool-less reviewer refuses the task outright (2026-09-21).
@@ -9473,6 +9467,8 @@ Test-Case 'apply prune: a down gateway is never listed and nothing is pruned' {
     }
 }
 
+# ddf8200b gated the last Meta and Gemini legs. Registration tests need a servable route.
+$registrationFixture = Join-Path $Root 'tests/fixtures/provider-registration.json'
 Test-Case 'apply registers meta_api from the shared meta key and stays idempotent' {
     # MUSEAPI step 4, the mirror of the bash suite's two svc tests. providers
     # .meta_api carries key_name, so its credential is the meta entry the user
@@ -9481,7 +9477,9 @@ Test-Case 'apply registers meta_api from the shared meta key and stays idempoten
     # "already registered" instead of adding a second connection.
     $d = New-AutoOSPruneSandbox
     $srv = $null
+    $savedRegistry = $env:AUTOOS_REGISTRY_FILE
     try {
+        $env:AUTOOS_REGISTRY_FILE = $registrationFixture
         [IO.File]::WriteAllText((Join-Path $d 'keys.yml'), "meta: not-a-real-key-123`n")
         Set-AutoOSPruneList $d @('l2-worker')
         $out = Invoke-AutoOSPruneApply -Dir $d -Gateway 'http://127.0.0.1:1' -DryRun
@@ -9505,6 +9503,7 @@ Test-Case 'apply registers meta_api from the shared meta key and stays idempoten
         Assert-True ($out -like '*  = meta-api already registered*') "second run: $out"
         Assert-Equal (@(Get-AutoOSPruneCalls $d | Where-Object { $_ -like 'providers add meta-api*' }) -join '') ''
     } finally {
+        $env:AUTOOS_REGISTRY_FILE = $savedRegistry
         Stop-AutoOSTestHttpServer $srv
         Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -9587,9 +9586,9 @@ Test-Case 'apply scripts refresh the catalog between registering and reading /v1
            Read = '$resp = Invoke-RestMethod -Uri "$Gateway/v1/models'
            Write = '& omniroute combo create $combo.name' },
         @{ File = 'configuration/omniroute/apply.sh'
-           # MUSEREG 2026-09-28: the connection binds to the provider NODE id ($add_id).
+           # 199283e9 moved the catalog read into the authenticated REST helper.
            Add = 'omni providers add "$add_id"'; Enum = 'omni models "$provider_id"'
-           Read = '"$GATEWAY/v1/models"'; Write = 'omni combo create "$name"' }
+           Read = 'omni_rest GET /v1/models '; Write = 'omni combo create "$name"' }
     )
     foreach ($s in $steps) {
         $text = Get-Content (Join-Path $Root $s.File) -Raw
@@ -9656,10 +9655,7 @@ Test-Case 'provider data JSON survives both PowerShell generations' {
     Assert-True ($null -ne $mapDef) 'Get-AutoOSProviderMap missing from apply.ps1'
     Assert-True ($null -ne $jsonDef) 'Get-AutoOSProviderDataJson missing from apply.ps1'
     . ([scriptblock]::Create((Get-AutoOSRegistryFunctionSource $ast)))
-    # Task A5e: catalog/providers.json is deleted; the real call site now
-    # points at catalog/ai-registry.json, so this test does too - it exercises
-    # the exact call apply.ps1 itself makes.
-    $registry = Get-AutoOSProviderMap (Join-Path $Root 'catalog\ai-registry.json')
+    $registry = Get-AutoOSProviderMap $registrationFixture
     $ProviderData = $registry.Data
     Assert-Equal $registry.Map['google_ai_studio'] 'gemini'
     # The Map is keyed by the api-keys.yml NAME, so since MUSEAPI step 4 the
@@ -9670,62 +9666,20 @@ Test-Case 'provider data JSON survives both PowerShell generations' {
     Assert-True (@($registry.Map.Values) -notcontains 'meta') 'meta must not be registered (2026-09-23)'
     Assert-True (-not $registry.Map.Contains('meta_api')) 'meta_api must read the shared meta key, not a phantom one'
     Assert-True (-not $registry.Map.Contains('omniroute')) 'omniroute is the client key, not a provider'
-    # antigravity and cc exist only in the registry (no catalog/providers.json
-    # entry - it was deleted in task A5e) - switching the source picks them up
-    # for the first time.
-    Assert-Equal $registry.Map['antigravity'] 'antigravity'
-    # cc: provider available:false since 2026-09-27 (operator: never connected
-    # to OmniRoute), so it now lands in Skipped with the dead providers below.
-    # Regression lock for today's registry (2026-09-28, OR1e): cerebras (402/401
-    # credit exhaustion, L0 2026-09-26T11:44Z), groq (L0 2026-09-27), openrouter
-    # (DSMAX 401, 2026-09-27T15:05:54Z) and the zen free pool (every
-    # deepseek-v4.1-flash leg route-gated) are all-unavailable across every route
-    # that lists them; antigravity and deepseek each carry a live leg, so they are
-    # offered — deepseek rejoined them on DSBACK 2026-09-28 (operator top-up,
-    # router balance 19.99 USD) after its 402 of 2026-09-27T16:4xZ. A dead
-    # provider must land in Skipped and never in Map.
-    foreach ($dead in @('cerebras', 'groq', 'opencode-zen', 'sambanova', 'samba', 'cc', 'openrouter')) {
-        Assert-True ($registry.Skipped -contains $dead) "$dead (all legs dead today) was not skipped"
-        Assert-True (-not $registry.Map.Contains($dead)) "$dead must not also be in Map"
-    }
-    Assert-True ($registry.Map.Contains('antigravity')) 'antigravity (has a live leg today) must be offered'
-    Assert-True ($registry.Map.Contains('deepseek')) 'deepseek has a live leg since DSBACK but is not offered'
-    Assert-True (-not ($registry.Skipped -contains 'deepseek')) 'deepseek must no longer land in Skipped'
-    # The UA escaping branch is a pure function of the registry's provider_data;
-    # both real carriers (groq, cerebras) are skipped today, so a fixture keeps
-    # both PowerShell generations under test. It is the exact call apply.ps1 makes.
-    $fixturePath = Join-Path ([IO.Path]::GetTempPath()) ('aos_or1e_' + [Guid]::NewGuid().ToString('N') + '.json')
-    @'
-{
-  "providers": {
-    "groq": {"omniroute_id": "groq", "provider_data": {"customUserAgent": "curl/8.7.1"}}
-  },
-  "routes": {
-    "r": {"legs": ["groq/openai/gpt-oss-120b"]}
-  }
-}
-'@ | Set-Content -LiteralPath $fixturePath -Encoding utf8
-    try {
-        $fixtureRegistry = Get-AutoOSProviderMap $fixturePath
-        Assert-Equal $fixtureRegistry.Map['groq'] 'groq'
-        $ProviderData = $fixtureRegistry.Data
-        $v7 = Get-AutoOSProviderDataJson 'groq' -ShellMajor 7
-        $v5 = Get-AutoOSProviderDataJson 'groq' -ShellMajor 5
-        Assert-Equal ($v7 | ConvertFrom-Json).customUserAgent 'curl/8.7.1'
-        # What node parses after 5.1 legacy unescaping (measured: backslash
-        # quotes arrive as plain quotes) must equal the 7.x literal.
-        Assert-Equal (($v5 -replace '\\"','"') | ConvertFrom-Json).customUserAgent 'curl/8.7.1'
-        Assert-True ($null -eq (Get-AutoOSProviderDataJson 'nope' -ShellMajor 7)) 'unknown provider must yield null'
-    } finally {
-        Remove-Item -LiteralPath $fixturePath -ErrorAction SilentlyContinue
-    }
+    Assert-Equal $registry.Map['groq'] 'groq'
+    $v7 = Get-AutoOSProviderDataJson 'groq' -ShellMajor 7
+    $v5 = Get-AutoOSProviderDataJson 'groq' -ShellMajor 5
+    Assert-Equal ($v7 | ConvertFrom-Json).customUserAgent 'curl/8.7.1'
+    Assert-Equal $v5 ($v7.Replace('"', '\"')) '5.1 native arguments must escape the JSON quotes'
+    # What node parses after 5.1 legacy unescaping (measured: backslash
+    # quotes arrive as plain quotes) must equal the 7.x literal.
+    Assert-Equal (($v5 -replace '\\"','"') | ConvertFrom-Json).customUserAgent 'curl/8.7.1'
+    Assert-True ($null -eq (Get-AutoOSProviderDataJson 'nope' -ShellMajor 7)) 'unknown provider must yield null'
 }
 
 Test-Case 'Get-AutoOSProviderMap skips a provider whose every route leg is unavailable' {
     # A synthetic fixture (task A5a) so this pins the derivation itself and
-    # does not drift with future operator edits to catalog/ai-registry.json -
-    # the real-registry regression is 'apply scripts carry the Cloudflare
-    # User-Agent fix...' / 'provider data JSON survives...' above.
+    # does not drift with operator edits to catalog/ai-registry.json.
     $tokens = $null; $errs = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseFile(
         (Join-Path $Root 'configuration\omniroute\apply.ps1'), [ref]$tokens, [ref]$errs)
@@ -9769,6 +9723,9 @@ Test-Case 'Get-AutoOSProviderMap skips a provider whose every route leg is unava
         # providerdown: no per-leg entry at all, but the provider itself
         # carries available: false - spec 3.1's second down-flag.
         Assert-True ($registry.Skipped -contains 'providerdown-id') 'providerdown (provider-wide available:false) was not skipped'
+        foreach ($dead in 'alldown', 'providerdown') {
+            Assert-True (-not $registry.Map.Contains($dead)) "$dead must not also be in Map"
+        }
         # avail: no leg ever flagged - registered normally.
         Assert-True ($registry.Map.Contains('avail')) 'avail (no leg down) was wrongly all-unavailable-skipped'
         # unused: has an omniroute_id but appears in no route leg at all -
@@ -9776,6 +9733,7 @@ Test-Case 'Get-AutoOSProviderMap skips a provider whose every route leg is unava
         Assert-True ($registry.Map.Contains('unused')) 'unused (no route leg at all) was wrongly all-unavailable-skipped'
         # mixed: one leg down (r1), one leg live (r2) - not EVERY leg.
         Assert-True ($registry.Map.Contains('mixed')) 'mixed (one live leg) was wrongly all-unavailable-skipped'
+        Assert-True ($registry.Skipped -notcontains 'mixed-id') 'a provider with a live leg must not be skipped'
         # noomni has no omniroute_id - the pre-existing skip rule, never
         # even considered (matches today's ai-registry.json behaviour).
         Assert-True (-not $registry.Map.Contains('noomni')) 'noomni (no omniroute_id) must never appear in Map'
