@@ -409,18 +409,7 @@ class TestOpenCodeBashGuard(unittest.TestCase):
             self.assertIn(DENIED_MARKER, res["error"], f"marker missing for {cmd!r}")
 
 
-# ---------------------------------------------------------------------------
-# AO-L2-LAUNCH merge criterion 1: the L2 read-only role (AUTOOS_GUARD_ROLE=l2).
-#
-# An orchestrator-L2 may inspect a tree and run read-only checks and NOTHING
-# else: the shell is a closed allow list of command heads, not a write-scoped
-# one. `orchestrator` scopes writes to .oc-pilot/; an L2 has no writable scope
-# at all, because every change it makes is supposed to be a tier-3 spawn. So a
-# redirect to .oc-pilot/ is refused here, a mutating `git` verb is refused, and
-# any head that is not on the list is refused - fail closed, as the L2's whole
-# contract depends on it.
-# ---------------------------------------------------------------------------
-
+# An L2 coordinates through tier-3 spawns and may only inspect its checkout.
 class TestL2ReadOnlyRole(unittest.TestCase):
 
     L2_ENV = {"AUTOOS_GUARD_ROLE": "l2"}
@@ -778,18 +767,26 @@ class TestL2ReadOnlyRole(unittest.TestCase):
 
     def test_f6_symlink_operand_may_not_escape_the_checkout(self):
         with tempfile.TemporaryDirectory() as tmp:
-            tree = Path(tmp)
+            tree = Path(tmp) / "checkout"
+            tree.mkdir()
+            outside = tree.with_name("checkout-other")
+            outside.touch()
             (tree / "inside.txt").write_text("ok", encoding="utf-8")
-            (tree / "link").symlink_to("inside.txt")
-            (tree / "escape").symlink_to("/etc/shadow")
+            try:
+                (tree / "link").symlink_to("inside.txt")
+            except OSError as err:
+                # Windows can require a privilege to create symlinks.
+                if getattr(err, "winerror", None) == 1314:
+                    self.skipTest("symlink creation privilege unavailable")
+                raise
+            (tree / "escape").symlink_to(outside)
             (tree / "loop_a").symlink_to("loop_b")
             (tree / "loop_b").symlink_to("loop_a")
-            env = dict(self.L2_ENV)
-            env["AUTOOS_REPO_ROOT"] = tmp
+            env = dict(self.L2_ENV, AUTOOS_REPO_ROOT=tmp)
 
             def run(cmd):
                 return run_plugin({"tool": "shell", "input": {"command": cmd}},
-                                  env_overrides=env, cwd=tmp)
+                                  env_overrides=env, cwd=tree)
 
             for cmd in ("cat escape", "rg foo escape", "ls escape", "git show escape"):
                 res = run(cmd)

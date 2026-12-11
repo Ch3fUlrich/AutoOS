@@ -2,7 +2,18 @@
 from pathlib import Path
 import os
 import tempfile
+import unittest
 from unittest import mock
+
+
+def symlink_fixture(target, link):
+    """Run link tests wherever the account can create a real symlink."""
+    try:
+        os.symlink(target, link)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            raise unittest.SkipTest("Windows symlink creation privilege unavailable") from exc
+        raise
 
 
 def fake_key_environment(case):

@@ -6,8 +6,7 @@ Run:  python tests/test_cost_gate_units.py
 The static part inspects the two unit templates, the catalog entry and the
 installer/detect registration. The shell-level part drives
 lib/linux/cost-gate.sh in a scratch HOME/XDG tree with a stub `systemctl` on
-PATH that records every call it is given; it is skipped when bash is not
-available (e.g. Windows CI without a POSIX shell).
+PATH that records every call it is given. That fixture requires POSIX and bash.
 """
 import json
 import os
@@ -29,8 +28,7 @@ SHELLCHECK = shutil.which("shellcheck")
 
 # The stub systemctl records every argv it is called with and always succeeds:
 # the installer never runs a real systemctl, so a call here is a recorded
-# observation, not a side effect. The shebang is #!/bin/bash (not an env form)
-# so the Windows-portability lint does not flag it as a POSIX-only stub.
+# observation, not a side effect.
 STUB = (
     "#!/bin/bash\n"
     "printf '%s\\n' \"$*\" >> \"$CG_CALLS\"\n"
@@ -108,7 +106,9 @@ class Registration(unittest.TestCase):
             r"cost-gate\)\s*\[\[ -f \"\$SYS_HOME/\.config/systemd/user/cost-gate\.service\"")
 
 
-@unittest.skipIf(BASH is None, "bash not available; POSIX installer test skipped")
+# The Linux installer executes the systemctl shell stub directly from PATH.
+@unittest.skipUnless(os.name == "posix", "Linux installer uses a POSIX shell stub")
+@unittest.skipIf(BASH is None, "bash not available")
 class InstallerBehaviour(unittest.TestCase):
     """Run install_cost_gate against a scratch tree with a stub systemctl."""
 
@@ -124,8 +124,6 @@ class InstallerBehaviour(unittest.TestCase):
         self.bindir.mkdir(parents=True)
         stub = self.bindir / "systemctl"
         stub.write_text(STUB, encoding="utf-8")
-        # `command -v` needs the exec bit on POSIX; on Windows the filesystem
-        # already reports the file as executable, so this is a harmless no-op.
         stub.chmod(0o755)
 
     def tearDown(self):
@@ -237,7 +235,9 @@ class InstallerBehaviour(unittest.TestCase):
                         f"expected an enable call, got {enable_calls}")
 
 
-@unittest.skipIf(BASH is None, "bash not available; POSIX installer test skipped")
+# The standalone entry point runs the same POSIX systemctl stub.
+@unittest.skipUnless(os.name == "posix", "Linux installer uses a POSIX shell stub")
+@unittest.skipIf(BASH is None, "bash not available")
 class StandaloneDryRunDefault(unittest.TestCase):
     """Running cost-gate.sh directly (not via install.sh) must not crash.
 

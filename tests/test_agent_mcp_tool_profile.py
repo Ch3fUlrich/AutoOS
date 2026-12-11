@@ -30,6 +30,7 @@ import asyncio
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -224,10 +225,9 @@ class LaneRendersTheMarkerTest(unittest.TestCase):
 
     def test_build_lane_marks_the_layer_and_the_read_only_role(self):
         import oc_l2
-        built = oc_l2.build_lane("l2-proj-ab12cd-spawn", "/srv/proj", "spawn",
-                                 Path("/srv/brief.md"), "l2-orchestrator",
-                                 Path("/srv/inbox.md"),
-                                 opencode_bin="/usr/local/bin/opencode")
+        built = oc_l2.build_lane("l2-proj-ab12cd-spawn", str(ROOT), "spawn",
+                                 ROOT / "brief.md", "l2-orchestrator", ROOT / "inbox.md",
+                                 opencode_bin=str(TOOLS / "opencode"))
         self.assertEqual(built["agent_layer"], "L2")
         self.assertEqual(built["guard_role"], "l2")
 
@@ -324,7 +324,7 @@ class LaneMcpStartsInAnyRepoDirTest(unittest.TestCase):
         cmd2, changed2 = oc_l1_render._abs_agent_mcp_command(
             "python3 ./tools/autoos_agent_mcp.py")
         self.assertTrue(changed2)
-        self.assertEqual(cmd2, "python3 %s" % script)
+        self.assertEqual(shlex.split(cmd2), ["python3", script])
         # already absolute, or not this server: untouched
         for untouched in (["python", script],
                           ["npx", "-y", "@modernrelay/omnigraph-mcp@0.8.0"],
@@ -364,7 +364,11 @@ class LaneMcpRealSpawnTest(unittest.TestCase):
         return probe.returncode == 0
 
     def _spawn(self, command, env, cwd):
-        return subprocess.run(command, input=self.INIT + "\n", cwd=cwd, env=env,
+        # uv needs the host cache and runtime directories even from a foreign cwd.
+        names = ("PATH", "HOME", "UV_CACHE_DIR", "UV_OFFLINE", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "TMPDIR",
+                 "SystemRoot", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP")
+        child_env = {name: os.environ[name] for name in names if name in os.environ}
+        return subprocess.run(command, input=self.INIT + "\n", cwd=cwd, env={**child_env, **env},
                               capture_output=True, text=True, timeout=240)
 
     @staticmethod
@@ -408,16 +412,8 @@ class LaneMcpRealSpawnTest(unittest.TestCase):
             command, env = self._rendered(Path(lane_repo))
             if not self._uv_ok():
                 self.skipTest("uv cannot resolve 'mcp<2' here (no cache, no network)")
-            # the server's own env plus what uv needs to find a cache and a home:
-            # no PYTHONPATH, no repo-relative anything
-            child_env = {"PATH": os.environ.get("PATH", ""),
-                         "HOME": os.environ.get("HOME", "")}
-            for name in ("XDG_CACHE_HOME", "XDG_CONFIG_HOME", "TMPDIR"):
-                if name in os.environ:
-                    child_env[name] = os.environ[name]
-            child_env.update(env)
             self.assertFalse((Path(lane_repo) / "tools").exists())
-            proc = self._spawn(command, child_env, lane_repo)
+            proc = self._spawn(command, env, lane_repo)
         if proc.returncode and _UV_CONTENTION_RE.search(proc.stderr or ""):
             # another lane holding the shared uv cache: a host condition, and the
             # bug this test pins (a script path that does not resolve) is a
@@ -441,12 +437,9 @@ class LaneMcpRealSpawnTest(unittest.TestCase):
             self.assertEqual(len(idx), 1, "the command names the script once: %r" % command)
             broken = list(command)
             broken[idx[0]] = "tools/" + oc_l1_render.AGENT_MCP_SCRIPT
-            child_env = {"PATH": os.environ.get("PATH", ""),
-                         "HOME": os.environ.get("HOME", "")}
-            child_env.update(env)
             if not self._uv_ok():
                 self.skipTest("uv cannot resolve 'mcp<2' here (no cache, no network)")
-            proc = self._spawn(broken, child_env, lane_repo)
+            proc = self._spawn(broken, env, lane_repo)
         self.assertNotEqual(proc.returncode, 0,
                             "the relative path must not start outside the repo")
         self.assertNotIn('"result"', proc.stdout)
