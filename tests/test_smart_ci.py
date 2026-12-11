@@ -270,20 +270,20 @@ class AdoptionTemplateTests(unittest.TestCase):
 
 @unittest.skipUnless(os.name == "posix", "workflow shell blocks are bash")
 class WorkflowShellTests(unittest.TestCase):
-    """The two shell blocks that guard correctness run for real, with a stub `gh`."""
+    """Run the workflow shell blocks with a local stand-in for curl."""
 
     def setUp(self):
-        if os.name == "nt":
-            self.skipTest("POSIX-only: stub executables and bash")
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.bin = os.path.join(self.tmp.name, "bin")
         os.makedirs(self.bin)
-        self.calls = os.path.join(self.tmp.name, "gh-calls")
-        # the gate posts the status with curl (the runner image has no gh)
+        self.calls = Path(self.tmp.name, "curl-calls")
+        # curl -H @- drains stdin. Exiting early can SIGPIPE the header writer under pipefail.
         curl = os.path.join(self.bin, "curl")
-        Path(curl).write_text(chr(10).join(["#!/bin/sh", 'echo "$@" >> "%s"' % self.calls,
-                                              'exit "${CURL_EXIT_CODE:-0}"', ""]))
+        Path(curl).write_text("#!/bin/sh\n"
+                              "cat >/dev/null\n"
+                              'echo "$@" >> "$CURL_CALLS"\n'
+                              'exit "${CURL_EXIT_CODE:-0}"\n')
         os.chmod(curl, 0o755)
 
     def gate(self, event, full, results, windows_enabled="", curl_exit_code=0):
@@ -291,10 +291,10 @@ class WorkflowShellTests(unittest.TestCase):
         script = run_block("ci.yml", "merge-gate:")
         env = dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"], GH_TOKEN="x", REPO="o/r", SHA="abc",
                    EVENT=event, FULL=full, REASON="r", RESULTS=results, WINDOWS_ENABLED=windows_enabled,
-                   CURL_EXIT_CODE=str(curl_exit_code))
+                   CURL_CALLS=str(self.calls), CURL_EXIT_CODE=str(curl_exit_code))
+        self.calls.write_text("")
         p = subprocess.run(["bash", "-eo", "pipefail", "-c", script], capture_output=True, text=True, env=env)
-        calls = Path(self.calls).read_text() if os.path.exists(self.calls) else ""
-        state = re.findall(r'"state":"([a-z]+)"', calls)
+        state = re.findall(r'"state":"([a-z]+)"', self.calls.read_text())
         return p.returncode, (state[-1] if state else None)
 
     OK = "smart=success linux=success ansible=success secrets=success scrub=success"
