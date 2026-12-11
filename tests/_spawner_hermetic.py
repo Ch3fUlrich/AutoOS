@@ -1,7 +1,9 @@
-"""Synthetic file-key regression, called by the spawner suite."""
+"""Portable fixtures for the spawner suite."""
 from pathlib import Path
 import os
+import subprocess
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -14,6 +16,34 @@ def symlink_fixture(target, link):
         if getattr(exc, "winerror", None) == 1314:
             raise unittest.SkipTest("Windows symlink creation privilege unavailable") from exc
         raise
+
+
+def stage_git_symlink(git, name, target):
+    """Create the index entry even without Windows symlink creation privileges."""
+    oid = subprocess.run(git + ["hash-object", "-w", "--stdin"], input=target,
+                         capture_output=True, text=True, check=True).stdout.strip()
+    subprocess.run(git + ["update-index", "--add", "--cacheinfo", "120000", oid, name],
+                   check=True)
+
+
+def seed_private_record(server, run_id, record):
+    """Test status readers independently of the POSIX process-group writer."""
+    os.makedirs(server.kill_store_dir(), exist_ok=True)
+    server._write_json(server.kill_store_path(run_id), record)
+
+
+def wait_for_dry_run_exit(case, server, directory):
+    deadline = time.monotonic() + 60
+    while (record := server._read_json(os.path.join(directory, "exit.json"))) is None:
+        case.assertLess(time.monotonic(), deadline, "dry run never wrote exit.json")
+        time.sleep(0.1)
+    case.assertEqual(record["rc"], 0, record)
+    if os.name == "nt":
+        # run_job reopens output.log for the fallback check after writing exit.json.
+        pid = server._read_json(os.path.join(directory, "job.json"))["pid"]
+        while server.agent._pid_alive(pid):
+            case.assertLess(time.monotonic(), deadline, "dry runner still holds its run directory")
+            time.sleep(0.1)
 
 
 def fake_key_environment(case):

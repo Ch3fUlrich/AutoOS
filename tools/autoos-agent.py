@@ -1688,6 +1688,16 @@ def write_review_diff(root: str, path: str, pair, allowed) -> None:
                                         % (pair[0][:8], root, exc.returncode)) from None
 
 
+def _retry_readonly_unlink(func, path, exc_info):
+    # Git for Windows marks loose objects read-only. Only retry access denied
+    # on a regular file so cleanup never chmods through a materialised link.
+    if func is os.unlink and getattr(exc_info[1], "winerror", None) == 5:
+        mode = os.lstat(path).st_mode
+        if stat.S_ISREG(mode) and not mode & stat.S_IWRITE:
+            os.chmod(path, mode | stat.S_IWRITE)
+            func(path)
+
+
 def isolate_clone(root: str, path: str, branch: str, review_base=None) -> str:
     """Create the --isolate sandbox and return its base sha.
 
@@ -1778,12 +1788,9 @@ def isolate_clone(root: str, path: str, branch: str, review_base=None) -> str:
             # S4: a foreign repo's sandbox is owner-only, like its fleet parents.
             os.chmod(path, 0o700)
     except BaseException:
-        # I11: after the directory exists, every later step is inside this
-        # cleanup. A half-made sandbox is still a sandbox a worker can be
-        # launched into with excluded paths already written; a failed build
-        # leaves no directory, then re-raises.
+        # A partial sandbox must never become launchable after a refused build.
         if os.path.lexists(path):
-            shutil.rmtree(path, ignore_errors=True)
+            shutil.rmtree(path, onerror=_retry_readonly_unlink)
         raise
     return subprocess.run(["git", "-C", path, "rev-parse", "HEAD"],
                           capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL).stdout.strip()

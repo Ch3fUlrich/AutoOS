@@ -15,6 +15,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import sys
@@ -36,7 +37,7 @@ LEG1 = "20261009-182026-leg-one"
 LEG2 = "20261009-182026-leg-two"
 OTHER_RUN = "20261009-182026-other-999"
 TASK = "Implement the widget and run the suite.\nEnd with your report.\n"
-SB = "/keep/worktrees/wt-1"            # a shape-only path: never a real directory
+SB = os.path.join(tempfile.gettempdir(), "worktrees", "wt-1")  # shape only
 BRANCH = "agent/20261009-182026-task-abc123"
 LANE = "lane/p4c"
 # A run id begins `YYYYMMDD-HHMMSS`: 15 characters, unique per second, which is the
@@ -121,14 +122,14 @@ def trailer_lines(path=SB, branch=BRANCH):
     """The spawner's closing block, in the order tools/autoos-agent.py's cmd_run
     prints it: `writer:` / `scope:` / `sandbox changes`, then the review/take-it
     pair with the path shlex-quoted as the runner quotes it."""
-    q = "'%s'" % path.replace("'", "'\\''")
+    q = shlex.quote(path)
     return ["writer: nvidia/muse-spark (nvidia) source=witnessed\n",
             "scope: /repo/tools/x.py (unit=file)\n",
             "sandbox changes (uncommitted):\n",
             "  M tools/x.py\n",
             "review:  git -C %s diff\n" % q,
             "take it: git fetch %s %s   (then: git cherry-pick abc123..FETCH_HEAD)\n"
-            % (q, branch)]
+            % (q, shlex.quote(branch))]
 
 
 def spawner_lines(path=SB, branch=BRANCH, report=None):
@@ -449,11 +450,8 @@ class SandboxParsing(TempCase):
                                  "review:  git -C %s status\n" % sb])["sandbox"])
 
     def test_a_branch_that_cannot_be_pasted_is_none_and_the_worktree_kept(self):
-        sb = self.sb()
-        lines = (worker_lines("x") + ["writer: w (w) source=s\n",
-                                      "sandbox changes (uncommitted):\n",
-                                      "review:  git -C %s diff\n" % sb,
-                                      "take it: git fetch %s 'not a name'\n" % sb])
+        sb = self.sb(name="worktree with spaces")
+        lines = worker_lines("x") + trailer_lines(sb, "not a name")
         info = self.classified(lines)
         self.assertEqual((info["sandbox"], info["branch"]), (sb, None))
 
@@ -1636,8 +1634,8 @@ class ContinuationTask(TempCase):
         self.assertIn(footer_for(SB), got)
 
     def test_a_path_with_a_space_survives_verbatim(self):
-        self.assertIn("The sandbox at /keep/my worktree holds",
-                      r.continuation_task(TASK, 1, "/keep/my worktree"))
+        sb = self.sb(name="my worktree")
+        self.assertIn("The sandbox at %s holds" % sb, r.continuation_task(TASK, 1, sb))
 
 
 class LaneKeys(TempCase):
