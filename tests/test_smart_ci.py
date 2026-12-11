@@ -282,10 +282,7 @@ class WorkflowShellTests(unittest.TestCase):
         self.calls = Path(self.tmp.name, "curl-calls")
         # curl -H @- drains stdin. Exiting early can SIGPIPE the header writer under pipefail.
         curl = os.path.join(self.bin, "curl")
-        Path(curl).write_text("#!/bin/sh\n"
-                              "cat >/dev/null\n"
-                              'echo "$@" >> "$CURL_CALLS"\n'
-                              'exit "${CURL_EXIT_CODE:-0}"\n')
+        Path(curl).write_text('#!/bin/sh\ncat >/dev/null\necho "$@" >> "$CURL_CALLS"\nexit "${CURL_EXIT_CODE:-0}"\n')
         os.chmod(curl, 0o755)
 
     def gate(self, event, full, results, windows_enabled="", curl_exit_code=0):
