@@ -3,21 +3,18 @@
 .SYNOPSIS
     AutoOS Windows test suite.
 .DESCRIPTION
-    Zero dependencies on purpose: the whole point of this repo is to run on a
-    machine where nothing is installed yet, so the tests must not need Pester.
-    No test installs anything. Providers are asserted on the PLANNED command,
-    never on system state, and PATH tests run against a scratch copy rather
-    than the real environment.
+    Dependency-free tests check planned commands and use a scratch PATH.
 .EXAMPLE
     pwsh tests\run-tests.ps1
-.EXAMPLE
-    powershell -File tests\run-tests.ps1 -Filter catalog
 .EXAMPLE
     powershell -File tests\run-tests.ps1 -Filter usb,catalog
     Comma = OR (shard union for parallel worktree runs).
 #>
 [CmdletBinding()]
 param([string]$Filter = '')
+$script:Current = '<none>'
+$script:SummaryPrinted = $false
+try {
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
@@ -33,7 +30,6 @@ Import-Module (Join-Path $Lib 'AutoOS.Usb.psm1')     -Force -DisableNameChecking
 $script:Pass = 0
 $script:Fail = 0
 $script:Skip = 0
-$script:Current = ''
 $script:Failures = @()
 $useColor = -not [Console]::IsOutputRedirected
 function C { param($t, $code) if ($useColor) { "$([char]27)[${code}m$t$([char]27)[0m" } else { $t } }
@@ -42,8 +38,6 @@ function Describe-Group { param([string]$Name) Write-Host ''; Write-Host (C "-- 
 function Test-Case {
     param([string]$Name, [scriptblock]$Body)
     if ($Filter) {
-        # Comma-separated OR: -Filter usb,catalog runs the union, so shards
-        # can be disjoint partitions executed in parallel worktrees.
         $hit = $false
         foreach ($term in ($Filter -split ',')) {
             if ($term -and $Name -like "*$term*") { $hit = $true; break }
@@ -663,7 +657,6 @@ Test-Case 'the git post-install step exists and is callable' {
         "post-install '$($git.PostInstall)' is not a loaded function"
 }
 
-
 # ─── Catalog tombstone (a retired id stays known, installs nothing) ─────────
 Describe-Group 'catalog tombstone'
 
@@ -875,7 +868,6 @@ Test-Case 'tombstone: an ordinary resolve records no refusal' {
     $blocked = @($plan | Where-Object { Get-AutoOSComponentProperty $_ 'BlockedReason' '' })
     Assert-Equal $blocked.Count 0 "refusals on a clean plan: $(@($blocked | ForEach-Object { $_.BlockedReason }) -join '; ')"
 }
-
 
 # ─── the same gates through the real setup.ps1 ─────────────────────────────
 function Invoke-TombstoneSetup {
@@ -4465,7 +4457,6 @@ Test-Case 'backup-once: Register-AutoOSAntigravityMcpServer rewrites an entry th
     }
     Pass
 }
-
 
 # ─── OMNIGRAPH-URL-LOUD: a missing base URL fails loudly, it never defaults ──
 # Nothing listens on localhost:8080 on the server since D-1398, so the silent
@@ -10112,7 +10103,6 @@ Test-Case 'qoder MCP wiring registers the four harness servers and never omnigra
     }
 }
 
-# â”€â”€â”€ Summary â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # Phone-remote resilience (autostart + healthcheck).
 Describe-Group 'phone-remote resilience'
 
@@ -11335,6 +11325,15 @@ Write-Host (C ('-' * 56) '2;38;5;245')
 Write-Host ("  " + (C "passed $script:Pass" '38;5;71') +
             "   " + (C "failed $script:Fail" $(if ($script:Fail) { '1;38;5;167' } else { '2;38;5;245' })) +
             "   " + (C "skipped $script:Skip" '2;38;5;245'))
+$script:SummaryPrinted = $true
+} catch {
+    Write-Error -ErrorRecord $_ -ErrorAction Continue
+} finally {
+    if (-not $script:SummaryPrinted) {
+        [Console]::Error.WriteLine("RUNNER ABORTED after case $script:Current")
+        exit 1
+    }
+}
 if ($script:Fail) {
     Write-Host ''
     Write-Host '  failures:'

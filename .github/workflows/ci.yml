@@ -207,7 +207,14 @@ jobs:
           HTTP_PROXY: http://127.0.0.1:9
           HTTPS_PROXY: http://127.0.0.1:9
           NO_PROXY: 127.0.0.1,localhost
-        run: .\tests\run-tests.ps1
+        run: |
+          $summarySeen = $false
+          powershell.exe -NoProfile -NonInteractive -File .\tests\run-tests.ps1 | ForEach-Object {
+            if ($_ -match '^\s*passed \d+\s+failed \d+\s+skipped \d+\s*$') { $summarySeen = $true }
+            $_
+          }
+          if (-not $summarySeen) { throw "Windows suite exited $LASTEXITCODE without its summary" }
+          exit $LASTEXITCODE
 
       - name: Installer and shell regressions (Windows PowerShell)
         shell: powershell

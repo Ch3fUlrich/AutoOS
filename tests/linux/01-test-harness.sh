@@ -5,6 +5,47 @@
 # ─── Test harness self-tests ────────────────────────────────────────────────
 describe "test harness"
 
+if it "Windows runner fails closed when execution ends before the summary"; then
+    if out="$(python3 - "$ROOT/tests/run-tests.ps1" 2>&1 <<'PY'
+import re
+import sys
+from pathlib import Path
+
+runner = Path(sys.argv[1]).read_text(encoding="utf-8-sig")
+setup, cases = runner.split("function Test-Case", 1)
+assert re.search(r"\$script:SummaryPrinted = \$false\s+try \{", setup), "guard must cover setup"
+assert setup.index("$script:SummaryPrinted") < setup.index("Import-Module")
+assert cases.index("$script:Current = $Name") < cases.index("& $Body")
+_, summary = cases.rsplit('"skipped $script:Skip"', 1)
+assert cases.count("$script:SummaryPrinted = $true") == 1
+assert re.search(r"\)\)\s+\$script:SummaryPrinted = \$true", summary), "mark only after printing"
+assert re.search(r'finally \{\s+if \(-not \$script:SummaryPrinted\) \{\s+'
+                 r'\[Console\]::Error.WriteLine\("RUNNER ABORTED after case \$script:Current"\)\s+exit 1',
+                 summary), "incomplete run must name the last case and fail"
+PY
+    )"; then pass; else fail "$out"; fi
+fi
+
+if it "Windows CI requires the runner summary even when the child exits zero"; then
+    if out="$(python3 - "$ROOT/.github/workflows/ci.yml" 2>&1 <<'PY'
+import re
+import sys
+from pathlib import Path
+
+ci = Path(sys.argv[1]).read_text(encoding="utf-8")
+job = ci.split("\n  windows:\n", 1)[1].split("\n  ansible:", 1)[0]
+step = job.split("- name: Test suite ", 1)[1].split("- name:", 1)[0]
+assert re.search(r'powershell\.exe .*?-File \.\\tests\\run-tests\.ps1 \| ForEach-Object', step)
+marker = re.search(r"if \(\$_ -match '([^']+)'\) \{ \$summarySeen = \$true \}", step)
+assert marker, "CI must inspect child output"
+assert re.search(marker[1], "  passed 17   failed 0   skipped 2")
+assert not re.search(marker[1], "  + case mentions passed 17   failed 0   skipped 2")
+assert re.search(r'if \(-not \$summarySeen\) \{\s*throw ', step), "missing summary must fail CI"
+assert "exit $LASTEXITCODE" in step, "preserve a completed suite's status"
+PY
+    )"; then pass; else fail "$out"; fi
+fi
+
 if it "the suite exits non-zero when a syntax error stops it early"; then
     tmp="$(mktemp -d)"
     cp "$ROOT/tests/run-tests.sh" "$tmp/run-tests.sh"
