@@ -45,7 +45,8 @@ import prepush as prepush_tool  # noqa: E402  (tools/prepush.py; the D-110 gate 
 import autoos_writer_ledger as writer_ledger  # noqa: E402  (AO-LEDGER-WRITE P6)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _host_state as host_state  # noqa: E402  (tests/_host_state.py: the host reads)
-from _spawner_hermetic import fake_key_environment, symlink_fixture
+from _spawner_hermetic import (fake_key_environment, seed_private_record, stage_git_symlink,
+                               symlink_fixture, wait_for_dry_run_exit)
 
 
 def load_agent(path=None):
@@ -1502,6 +1503,11 @@ class McpToolTests(unittest.TestCase):
                 os.environ[k] = v
         shutil.rmtree(self.tmp, ignore_errors=True)
 
+    def spawn_write(self):
+        # The detached CLI cannot inherit our writer-probe mock. A lifecycle
+        # fixture uses the stub client directly so no host sign-in probe runs.
+        return mcp_server.spawn({"task": "t", "client": "opencode", "cwd": str(ROOT)})
+
     def wait_done(self, run_id):
         for _ in range(100):
             st = mcp_server.status(run_id)
@@ -1518,7 +1524,7 @@ class McpToolTests(unittest.TestCase):
                 os.environ.pop("AUTOOS_L2_LANE", None)
             else:
                 os.environ["AUTOOS_L2_LANE"] = raw
-            out = mcp_server.spawn({"task": "t", "cwd": str(ROOT)})
+            out = self.spawn_write()
             self.assertNotIn("error", out, out)
             self.wait_done(out["id"])
             return (mcp_server._read_json(os.path.join(out["dir"], "job.json")),
@@ -1570,7 +1576,7 @@ class McpToolTests(unittest.TestCase):
         self.assertIn("lean:", text)  # reviewers default to lean
 
     def test_state_lives_under_the_state_dir_agents(self):
-        out = mcp_server.spawn({"task": "t", "cwd": str(ROOT)})
+        out = self.spawn_write()
         self.assertEqual(out["dir"], os.path.join(self.tmp, "agents", out["id"]))
         self.wait_done(out["id"])
         for name in ("job.json", "output.log", "exit.json"):
@@ -1585,7 +1591,7 @@ class McpToolTests(unittest.TestCase):
         dir (0700), whatever the spawning process's umask says."""
         old = os.umask(0o022)
         try:
-            out = mcp_server.spawn({"task": "t", "cwd": str(ROOT)})
+            out = self.spawn_write()
             self.assertNotIn("error", out)
             self.wait_done(out["id"])
             self.assertEqual(os.stat(out["dir"]).st_mode & 0o777, 0o700)
@@ -1605,14 +1611,14 @@ class McpToolTests(unittest.TestCase):
         self.assertIn("depth", mcp_server.spawn({"task": "t"})["error"])
 
     def test_status_lists_runs_and_unknown_ids_are_errors(self):
-        out = mcp_server.spawn({"task": "t", "cwd": str(ROOT)})
+        out = self.spawn_write()
         self.wait_done(out["id"])
         self.assertEqual([r["id"] for r in mcp_server.status()["runs"]], [out["id"]])
         self.assertIn("error", mcp_server.status("nope"))
         self.assertIn("error", mcp_server.result("../etc"))
 
     def test_cancel_of_a_finished_run_is_a_no_op(self):
-        out = mcp_server.spawn({"task": "t", "cwd": str(ROOT)})
+        out = self.spawn_write()
         self.wait_done(out["id"])
         self.assertEqual(mcp_server.cancel(out["id"])["state"], "completed")
 
@@ -1625,7 +1631,7 @@ class McpToolTests(unittest.TestCase):
                 box["env"] = dict(kw.get("env") or {})
             return real_popen(*args, **kw)
         with mock.patch.object(mcp_server.subprocess, "Popen", capture):
-            out = mcp_server.spawn({"task": "t", "cwd": str(ROOT)})
+            out = self.spawn_write()
         return out, box
 
     def _wait_ended(self, run_id, secs=60):
@@ -1658,7 +1664,7 @@ class McpToolTests(unittest.TestCase):
         the unit only when the runner really wrapped the CLI in it."""
         if not mcp_server.agent.scope_supported(force=True):  # earlier tests stub the launch probe
             self.skipTest("systemd-run --user is not available on this host")
-        out = mcp_server.spawn({"task": "t", "cwd": str(ROOT)})
+        out = self.spawn_write()
         self._wait_ended(out["id"])
         job = mcp_server._read_json(os.path.join(mcp_server.state_root(), out["id"],
                                                  "job.json"))
@@ -1717,7 +1723,7 @@ class McpToolTests(unittest.TestCase):
         def do_spawn():
             try:
                 with mock.patch.object(mcp_server.subprocess, "Popen", held_popen):
-                    box["out"] = mcp_server.spawn({"task": "t", "cwd": str(ROOT)})
+                    box["out"] = self.spawn_write()
             except BaseException as exc:  # surfaced by the assertions below
                 box["exc"] = exc
 
@@ -2563,7 +2569,7 @@ class McpStdioTests(unittest.TestCase):
                     "name": "spawn", "arguments": {"task": "t", "card": {"role": "review"},
                                                    "cwd": str(ROOT)}}},
             ]
-            proc = subprocess.Popen(cmd + [str(TOOLS / "autoos_agent_mcp.py")], env=env, text=True,
+            proc = subprocess.Popen(cmd + [str(TOOLS / "autoos_agent_mcp.py")], env=env, encoding="utf-8",
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.DEVNULL)
             replies = {}
@@ -2578,33 +2584,22 @@ class McpStdioTests(unittest.TestCase):
                             reply = json.loads(line)
                             if "id" in reply:
                                 replies[reply["id"]] = reply
+                spawned = json.loads(replies[3]["result"]["content"][0]["text"])
+                self.assertNotIn("error", spawned, spawned)
+                self.assertEqual(spawned["route"]["combo"], "l3-driver")
+                wait_for_dry_run_exit(self, mcp_server, os.path.join(tmp, "agents", spawned["id"]))
             finally:
                 proc.stdin.close()
                 proc.wait(timeout=30)
                 proc.stdout.close()
             self.assertEqual(replies[1]["result"]["serverInfo"]["name"], "autoos-agent")
             names = {t["name"] for t in replies[2]["result"]["tools"]}
-            # c2 2026-10-06: the lane lifecycle tools (oc_status/oc_start/
-            # oc_restart) join the set.
-            # D-665 2026-10-08 (AO-L2-LAUNCH): the L2 phase-lane tools
-            # (l2_start/l2_status/l2_stop/l2_inbox) join it (R-orch-11: a new
-            # tool is only reachable if the pin says so).
-            # AO-L2-RESUME F5: l2_resume joins them - a stalled lane is only
-            # wakeable from the outside if the outside can call it.
+            # The registered tools include the external controls for a stalled lane.
             self.assertEqual(names, {"list_clients", "spawn", "status", "result", "cancel",
                                      "respond", "route", "list_agents", "context", "heartbeat",
                                      "ps", "oc_status", "oc_start", "oc_restart",
                                      "l2_start", "l2_status", "l2_stop", "l2_inbox",
                                      "l2_resume"})
-            spawned = json.loads(replies[3]["result"]["content"][0]["text"])
-            self.assertEqual(spawned["route"]["combo"], "l3-driver")
-            run_dir = os.path.join(tmp, "agents", spawned["id"])
-            self.assertTrue(os.path.isdir(run_dir))
-            for _ in range(100):  # let the detached dry run finish before tmp goes away
-                if os.path.exists(os.path.join(run_dir, "exit.json")):
-                    break
-                time.sleep(0.1)
-
 
 
 class StatePlacementTests(unittest.TestCase):
@@ -20259,7 +20254,7 @@ class ResolvedWriterTests(unittest.TestCase):
         mcp_server._write_json(os.path.join(path, "exit.json"),
                                {"rc": 0, "ended": time.time()})
         with mock.patch.dict(os.environ, {"AUTOOS_STATE_DIR": tmp}, clear=False):
-            mcp_server.write_kill_record(self.RUN_ID, {
+            seed_private_record(mcp_server, self.RUN_ID, {
                 "mode": "write",
                 "writer": {"provider": "mimo", "model": "mimo-7", "family": "mimo"}})
             st = mcp_server._state(path)
@@ -24410,8 +24405,7 @@ class VerdictLineTests(unittest.TestCase):
             "request": {"card": {"role": "review"}},
             "task": "t", "argv": ["run", "--card", "role=review", "t"],
             "cwd": str(ROOT), "route": {}, "started": time.time(), "pid": 0})
-        # SB-A4 item 2: review mode comes from the runner-private record.
-        mcp_server.write_kill_record(run_id, {"mode": "review"})
+        seed_private_record(mcp_server, run_id, {"mode": "review"})
         mcp_server._write_json(os.path.join(path, "exit.json"),
                                {"rc": 0, "ended": time.time()})
         st = mcp_server.status(run_id)
@@ -28168,27 +28162,27 @@ class P1ReviewBaseSeatTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, True)
         gone, leak = "gone.txt", "secrets-generated/leak.txt"
         os.makedirs(os.path.join(self.root, "secrets-generated"))
-        io.open(os.path.join(self.root, gone), "w").write("GONE-AT-HEAD\n")
-        io.open(os.path.join(self.root, leak), "w").write("LEAK-GONE\n")
-        io.open(os.path.join(self.root, "keep.txt"), "w").write("one\n")
+        Path(self.root, gone).write_text("GONE-AT-HEAD\n", encoding="utf-8")
+        Path(self.root, leak).write_text("LEAK-GONE\n", encoding="utf-8")
+        Path(self.root, "keep.txt").write_text("one\n", encoding="utf-8")
         base = self._commit("base")
-        if os.name != "nt":
-            os.symlink("keep.txt", os.path.join(self.root, self.cli.REVIEW_DIFF_FILE))
-        self._commit("tracked link")
         os.remove(os.path.join(self.root, gone))
         os.remove(os.path.join(self.root, leak))
-        head = self._commit("deleted")
+        git = self.git + ["-C", self.root]
+        subprocess.run(git + ["add", "-u"], check=True)
+        stage_git_symlink(git, self.cli.REVIEW_DIFF_FILE, "keep.txt")
+        subprocess.run(git + ["commit", "-q", "-m", "deleted and tracked link"], check=True)
+        head = self._out("-C", self.root, "rev-parse", "HEAD")
         with tempfile.TemporaryDirectory() as tmp:
             dest = tmp + "/s"
             self.cli.isolate_clone(self.root, dest, "agent/p1f3", (base, head))
-            patch = io.open(os.path.join(dest, self.cli.REVIEW_DIFF_FILE)).read()
+            patch = Path(dest, self.cli.REVIEW_DIFF_FILE).read_text(encoding="utf-8")
             self.assertIn("-GONE-AT-HEAD", patch, "D1: the seat never saw the deletion")
             self.assertNotIn("LEAK-GONE", patch, "deletions obey the same predicates")
-            if os.name != "nt":   # D2: writing THROUGH a symlink is POSIX-testable
-                self.assertEqual(io.open(os.path.join(dest, "keep.txt")).read(), "one\n",
-                                 "D2: the patch bytes went THROUGH the symlink")
-                self.assertEqual(self._out("-C", dest, "ls-files", "-s", self.cli.REVIEW_DIFF_FILE)
-                                 .split()[0], "100644", "the patch is a file, never a 120000 link")
+            self.assertEqual(Path(dest, "keep.txt").read_text(encoding="utf-8"), "one\n",
+                             "D2: the patch bytes went THROUGH the symlink")
+            self.assertEqual(self._out("-C", dest, "ls-files", "-s", self.cli.REVIEW_DIFF_FILE)
+                             .split()[0], "100644", "the patch is a file, never a 120000 link")
 
     def test_a_secret_deleted_at_head_still_refuses_from_the_base_side(self):
         self.root = _init_git_root()
@@ -28275,9 +28269,7 @@ class P1ReviewBaseSeatTests(unittest.TestCase):
             self.assertNotIn("HIDDEN-TOP-SECRET", patch, "non-cone drops deletions")
 
     def test_a_directory_shaped_patch_name_refuses_instead_of_traceback2(self):
-        # G3: HEAD tracks `REVIEW-DIFF.patch/x`; materialise builds that directory
-        # and os.remove() on it was an uncaught IsADirectoryError past cmd_run.
-        # A rc2 refusal is the smaller, fail-closed choice over deleting the tree.
+        # A tracked REVIEW-DIFF.patch/x must refuse and remove the partial sandbox.
         self.root = _init_git_root()
         self.addCleanup(shutil.rmtree, self.root, True)
         base = self._out("-C", self.root, "rev-parse", "HEAD")
@@ -28339,17 +28331,18 @@ class P1ReviewBaseSeatTests(unittest.TestCase):
     # P1-FIX6 (cross-family attacker; both tests below FAIL on 2730f06d).
 
     def test_a_vanished_blob_refuses_instead_of_tracebacking(self):
-        # H1: the name-only passes answer from TREES and survive a missing blob; the
-        # patch write needs the bytes, and no handler turned that into rc2 (I11 too).
+        # A missing blob survives the name-only checks but must refuse the patch.
         self.root = _init_git_root()
         self.addCleanup(shutil.rmtree, self.root, True)
-        io.open(os.path.join(self.root, "keep.txt"), "w").write("KEEP-BASE\n")
+        Path(self.root, "keep.txt").write_text("KEEP-BASE\n", encoding="utf-8")
         base = self._commit("base")
-        io.open(os.path.join(self.root, "keep.txt"), "w").write("KEEP-HEAD\n")
+        Path(self.root, "keep.txt").write_text("KEEP-HEAD\n", encoding="utf-8")
         head = self._commit("head")
         for sha in (base, head):
             oid = self._out("-C", self.root, "rev-parse", "%s:keep.txt" % sha)
-            os.remove(os.path.join(self.root, ".git", "objects", oid[:2], oid[2:]))
+            blob = Path(self.root, ".git", "objects", oid[:2], oid[2:])
+            blob.chmod(0o600)  # Git's loose objects are read-only on Windows.
+            os.remove(blob)
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(self.cli.ReviewBaseRefused):
                 self.cli.isolate_clone(self.root, tmp + "/s", "agent/p1f6a", (base, head))
