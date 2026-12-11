@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Windows tests now report the last case and exit with failure if the runner unwinds before printing its totals. Windows CI also requires the totals line before accepting a successful exit (#174).
 - Remove the OpenHands service from the docker AI stack: compose service, ai-stack.sh service lists/migrate/verify steps, stack.env keys, start-stack.sh openhands case and healthcheck probe; the stack is now OmniRoute + opencode serve. Operator-held ~/.openhands data is untouched.
 - AO-OCL1-PW-OWNER-IS-USER (D-5591/D-5594): Windows lane password files must be owned by the reader's current-user SID, not a group; unreadable or missing owner/identity data fails closed without env fallback or content disclosure. Document elevated Administrators-group ownership refusal and add portable command checks plus an unelevated, read-only system-ACL owner-rule regression.
 - AO-OCL1-PW-ACL-ARGS (D-5572): Windows lane password ACL checks receive the opened path through a dedicated child environment variable, not trailing PowerShell command text; omit the env password source, retain fail-closed checks, and add real temporary-file DACL regressions. The check also runs when Python is started from PowerShell 7 (the inherited module path is not passed to Windows PowerShell).
