@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from test_oc_l1 import SECRET_ENV_VALUE, make_lane, run_main, write_cfg  # noqa: E402
+from test_oc_l1 import SECRET_ENV_VALUE, fill_example_paths, make_lane, run_main, write_cfg  # noqa: E402
 from oc_l1_render import PERMISSIONS  # noqa: E402
 
 
@@ -53,7 +53,7 @@ class RenderShapeTest(unittest.TestCase):
         import oc_l1
         from oc_l1_render import render as render_lane
         example = json.loads((ROOT / "configuration/oc-l1.example.json").read_text())["l1-sol-example"]
-        lane = oc_l1.validate_lane(example, "l1-sol-example")
+        lane = oc_l1.validate_lane(fill_example_paths(example, self.tmp), "l1-sol-example")
         self.assertEqual(lane["model"]["modelID"], "cx/gpt-6.1-sol")
         self.assertNotIn("reasoning_effort", json.dumps(example))
         lane["scratch_dir"] = str(self.tmp / "sol")

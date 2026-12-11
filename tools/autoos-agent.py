@@ -1273,7 +1273,7 @@ def _isolate_link_inside(path: str, target: str) -> bool:
     posix = target.replace(os.sep, "/")
     if posix.startswith("/") or re.match(r"^[A-Za-z]:", posix):
         return False
-    rel = os.path.normpath(posixpath.join(
+    rel = posixpath.normpath(posixpath.join(
         posixpath.dirname(path.replace(os.sep, "/")), posix))
     return rel != ".." and not rel.startswith("../") and rel != "."
 
@@ -6307,6 +6307,8 @@ def _resolve_evidence_path(root, raw):
     under it — is refused: a gate that reads whatever file a record names is a file
     reader, not a gate.
     """
+    if "\x00" in raw:
+        return None, "evidence path invalid: embedded NUL"
     parts = [p for p in re.split(r"[\\/]+", raw) if p]
     if not parts or ".." in parts:
         return None, "evidence path outside the repo: %s" % raw
@@ -6446,11 +6448,7 @@ def _ledger_field_refusal(entry):
 
 def _evidence_reason(entry, root, write_ledger=True, lane_sha=None,
                      only_verdicts=None):
-    """Why this entry's evidence file does not back its verdict, or None when it does:
-    it must sit inside the repo, be readable, be a valid `parse_verdict` answer, say
-    the word the record claims — PASS/SHIP/LGTM being one ACCEPT in different prose —
-    and have its verdict recorded in the writer ledger (P6). P6-FIX F1: the PAIR decides
-    the row — the ledger step runs only where the seat's answer AGREEs with the entry."""
+    """Require regular UTF-8 evidence backing the claimed verdict before recording it."""
     raw = (entry.get("evidence") or "").strip()
     if not raw:
         return None
@@ -6461,15 +6459,17 @@ def _evidence_reason(entry, root, write_ledger=True, lane_sha=None,
         return "evidence path invalid: %s" % type(exc).__name__
     if refused:
         return refused
-    # P2-FIX3 (AO-SEAT-VERDICT-GRAMMAR): fd-only read — a fifo opened blocking hangs
-    # the gate forever and a raced symlink misdirects it; O_NONBLOCK|O_NOFOLLOW fall
-    # back to 0 where absent (Windows import), the cap is st_size AND bytes read.
+    # Without O_NOFOLLOW, compare the entry with the opened file before reading.
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
     fd = None
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-                     | getattr(os, "O_NONBLOCK", 0))
+        entry_stat = None if nofollow else os.lstat(path)
+        if entry_stat and not stat.S_ISREG(entry_stat.st_mode):
+            return "evidence not a regular file"
+        flags = os.O_RDONLY | nofollow | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        fd = os.open(path, flags)
         st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
+        if not stat.S_ISREG(st.st_mode) or (entry_stat and not os.path.samestat(entry_stat, st)):
             return "evidence not a regular file"
         if st.st_size > EVIDENCE_MAX_BYTES:
             return "evidence too large"

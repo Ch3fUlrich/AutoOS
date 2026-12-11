@@ -1236,15 +1236,14 @@ function l2SymlinkOperandReason(head, t) {
            "and fails closed";
   }
   const root = l2CheckoutRoot();
-  if (root === "/") {
+  if (root === path.parse(root).root) {
     // A lane whose working directory is the filesystem root has no checkout to
     // stay inside, so there is nothing here to prove the read is scoped.
     return `${head} ${t}: ${real} cannot be proved inside the lane checkout - the working ` +
            "directory is the filesystem root; a symlink may not carry a read the list " +
            "never approved";
   }
-  const prefix = root.endsWith("/") ? root : root + "/";
-  if (real === root || real.startsWith(prefix)) return null;
+  if (real === root || real.startsWith(root + path.sep)) return null;
   return `${head} ${t}: ${real} is outside the lane checkout - a symlink may not carry ` +
          "a read the list never approved";
 }

@@ -14,6 +14,7 @@ import datetime
 import importlib.util
 import io
 import json
+import ntpath
 import os
 import re
 import subprocess
@@ -44,7 +45,7 @@ import prepush as prepush_tool  # noqa: E402  (tools/prepush.py; the D-110 gate 
 import autoos_writer_ledger as writer_ledger  # noqa: E402  (AO-LEDGER-WRITE P6)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _host_state as host_state  # noqa: E402  (tests/_host_state.py: the host reads)
-from _spawner_hermetic import fake_key_environment
+from _spawner_hermetic import fake_key_environment, symlink_fixture
 
 
 def load_agent(path=None):
@@ -137,7 +138,7 @@ def setUpModule():
         stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         stub.chmod(0o755)
     else:
-        Path(_CLIENT_BIN, "opencode.cmd").write_text("@exit /b 0\r\n", encoding="utf-8")
+        Path(_CLIENT_BIN, "opencode.cmd").write_bytes(b"@exit /b 0\r\n")
     _CLIENT_PATH_PATCH = mock.patch.dict(os.environ, {
         "PATH": _CLIENT_BIN + os.pathsep + os.environ.get("PATH", os.defpath)})
     _CLIENT_PATH_PATCH.start()
@@ -254,24 +255,20 @@ def claude_env(**extra):
                      **extra)
 
 
-def budget_on_root():
-    """A throwaway ROOT whose catalog/ai-registry.json has the Claude budget ON.
+def cli_fixture_root(prefix):
+    """Provide the real CLI and its public inputs without requiring symlink privileges."""
+    root = Path(tempfile.mkdtemp(prefix=prefix))
+    (root / "tools").mkdir()
+    for module in TOOLS.glob("*.py"):
+        shutil.copyfile(module, root / "tools" / module.name)
+    (root / "catalog").mkdir()
+    shutil.copyfile(ROOT / "opencode.jsonc", root / "opencode.jsonc")
+    return root
 
-    The shipped registry is `mode: normal` since the operator's 2026-10-01
-    routing-00 decision (the weekly limit reset), so the spawn-path tests that
-    prove the ON refusal must supply their own registry instead of reading the
-    shipped value. Every top-level entry is symlinked so the CLI still sees the
-    real `opencode.jsonc` and `tools/`; only `catalog/` is replaced with a copy
-    of the shipped registry carrying `mode == 'budget'`. The CLI resolves ROOT
-    from `os.path.abspath(__file__)`, which does not follow the `tools` symlink,
-    so it reads the copy.
-    """
-    tmp = tempfile.mkdtemp(prefix="autoos-budget-on-")
-    for entry in os.scandir(str(ROOT)):
-        if entry.name == "catalog":
-            continue
-        os.symlink(entry.path, os.path.join(tmp, entry.name))
-    os.makedirs(os.path.join(tmp, "catalog"))
+
+def budget_on_root():
+    """Run the actual CLI against a private copy of the budget policy."""
+    tmp = cli_fixture_root("autoos-budget-on-")
     registry = json.loads((ROOT / "catalog" / "ai-registry.json")
                           .read_text(encoding="utf-8"))
     registry["policy"]["claude_budget"]["mode"] = "budget"
@@ -1659,7 +1656,7 @@ class McpToolTests(unittest.TestCase):
     def test_a_real_spawn_runs_in_its_scope(self):
         """End to end, no mocks: spawn -> detached runner -> scope. job.json names
         the unit only when the runner really wrapped the CLI in it."""
-        if not mcp_server.agent.scope_supported():
+        if not mcp_server.agent.scope_supported(force=True):  # earlier tests stub the launch probe
             self.skipTest("systemd-run --user is not available on this host")
         out = mcp_server.spawn({"task": "t", "cwd": str(ROOT)})
         self._wait_ended(out["id"])
@@ -4158,21 +4155,20 @@ class HeadlessRefusalTests(unittest.TestCase):
     def test_an_uncaptured_client_keeps_the_spawner_stdout(self):
         # review-spfix: capturing hands every client a pipe instead of the
         # operator's terminal; only clients whose refusal we detect are piped.
-        code = "import os; print(os.fstat(1).st_ino)"
-        out = os.path.join(tempfile.mkdtemp(), "out.txt")
-        with open(out, "w") as fh:
-            saved = os.dup(1)
-            os.dup2(fh.fileno(), 1)
-            try:
-                rc = self.cli.run_client([sys.executable, "-c", code], ".",
-                                         dict(os.environ))
-            finally:
-                os.dup2(saved, 1)
-                os.close(saved)
-            inode = os.fstat(fh.fileno()).st_ino
-        self.assertEqual(int(rc), 0)
-        self.assertEqual(open(out).read().strip(), str(inode))
-        self.assertEqual(rc.tail, "")
+        # Set the spawner's stdout at process creation. On Windows dup2 only
+        # changes the CRT descriptor, while subprocess inherits the OS handle.
+        probe = ("import os, runpy, sys\n"
+                 "run_client = runpy.run_path(sys.argv[1])['run_client']\n"
+                 "cmd = [sys.executable, '-c', 'import os; print(os.fstat(1).st_ino)']\n"
+                 "rc = run_client(cmd, '.', dict(os.environ))\n"
+                 "print(repr(rc.tail))\n"
+                 "sys.exit(int(rc))")
+        with tempfile.TemporaryFile(mode="w+") as out:
+            proc = subprocess.run([sys.executable, "-c", probe, str(AGENT)],
+                                  stdout=out, stderr=subprocess.PIPE, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            out.seek(0)
+            self.assertEqual(out.read().splitlines(), [str(os.fstat(out.fileno()).st_ino), "''"])
 
     def test_only_agy_is_captured(self):
         self.assertEqual(self.cli.CAPTURE_CLIENTS, ("agy",))
@@ -11358,11 +11354,7 @@ class FinalRanSeatTests(unittest.TestCase):
 
 
 class EvidenceGateTests(unittest.TestCase):
-    """P2/G1a: the record's `verdict=` is a CLAIM, `evidence=<path>` is the PROOF.
-
-    The gate reads that file through `parse_verdict` and refuses the seat unless it is a
-    valid verdict saying the word the entry claims. No `evidence=` changes nothing (every
-    record written before the field exists); a path that leaves the repo is refused."""
+    """The evidence file must be regular, contained and back the recorded verdict."""
 
     ACCEPT = "VERDICT: ACCEPT\n\nMinor: the hint could be shorter.\n"
     REJECT = "VERDICT: REJECT\n\nRepro: `pytest -q` exited 1.\n"
@@ -11431,18 +11423,27 @@ class EvidenceGateTests(unittest.TestCase):
         os.makedirs(ev := os.path.join(self.root, "logs", "briefs", "evidence"), exist_ok=True)
         Path(ev, "big.md").write_bytes((self.ACCEPT + "q" * 2 ** 21).encode())
         Path(ev, "bin.md").write_bytes(b"\xff\xfe VERDICT: ACCEPT\n")
-        os.symlink("nowhere.md", Path(ev, "dangling.md"))
         rec = os.path.join(self.root, "rec.md")
         ready = ["ready", rec, "--branch", "b", "--sha", "0" * 40, "--repo", self.root,
                  "--inbox", os.path.join(self.root, "inbox"), "--registry", self.registry_path]
+        # Win32 may report a missing file for an overlong component.
+        long_error = "ENAMETOOLONG" if os.name == "posix" else r"evidence (?:file missing|unreadable|path invalid)"
         for rel, why in ((ev + "/a\x00b.md", "evidence path invalid"), (ev, "not a regular file"),
-                         (ev + "/" + "s" * 5000, "ENAMETOOLONG"), (ev + "/big.md", "too large"),
+                         (ev + "/" + "s" * 5000, long_error), (ev + "/big.md", "too large"),
                          (ev + "/bin.md", "UnicodeDecode"), (ev + "/dangling.md", "not a regular file")):
-            with self.subTest(rel=rel[-24:]), io.open(rec, "w", encoding="utf-8") as fh:
-                fh.write(CROSS_FAMILY_LINE + " evidence=%s\n" % rel)
-            with contextlib.redirect_stdout(out := io.StringIO()):
-                rc = [self.agent.main(ready), self.agent.main(["review-status", rec])]
-            self.assertEqual((rc, why in out.getvalue()), ([1, 1], True), out.getvalue())
+            with self.subTest(rel=rel[-24:]):
+                if rel.endswith("/dangling.md"):
+                    symlink_fixture("nowhere.md", rel)
+                Path(rec).write_text(CROSS_FAMILY_LINE + ' evidence="%s"\n' % rel, encoding="utf-8")
+                with contextlib.redirect_stdout(out := io.StringIO()):
+                    rc = [self.agent.main(ready), self.agent.main(["review-status", rec])]
+                self.assertEqual(rc, [1, 1], out.getvalue())
+                self.assertRegex(out.getvalue(), why)
+
+    def test_without_nofollow_a_link_is_still_refused_as_evidence(self):
+        symlink_fixture("missing.md", self.ev_path("linked.md"))
+        with mock.patch.object(os, "O_NOFOLLOW", 0, create=True):
+            self.assertIn("not a regular file", self.guarded("linked.md"))
 
     def test_no_evidence_field_behaves_exactly_as_before(self):
         report = self.agent.review_status("\n".join((CROSS_FAMILY_LINE, CROSS_FAMILY_LINE_2,
@@ -12968,12 +12969,11 @@ class LedgerJsonlShapeTests(unittest.TestCase):
 
 
 class FleetLedgerPathTests(unittest.TestCase):
-    """P6c (D): ONE ledger home for the fleet. `default_path()` was
-    `clients.state_dir()/writer-ledger.jsonl` = `<this checkout>/logs`, so a `ready`
-    run inside a lane worktree wrote into that worktree's discarded logs/ while the
-    spawner read whichever checkout it happened to live in: the rows fragmented and
-    the demotion gate read an empty ledger. The home is now the MAIN checkout's
-    logs/, resolved with ONE audited `git rev-parse --git-common-dir`."""
+    """Check that the writer and the demotion reader resolve the same main ledger."""
+    def test_git_absolute_common_dir_uses_the_native_separator(self):
+        git = mock.Mock(returncode=0, stdout=b"X:/fixture/main/.git\n")
+        with mock.patch.object(os, "path", ntpath), mock.patch.object(subprocess, "run", return_value=git):
+            self.assertEqual(writer_ledger._main_checkout_logs_dir(), r"X:\fixture\main\logs")
 
     SCRIPT = (
         "import os, sys\n"
@@ -17443,7 +17443,7 @@ class ChildRuntimeDirTests(unittest.TestCase):
         os.makedirs(elsewhere)
         before = stat.S_IMODE(os.stat(elsewhere).st_mode)
         target = os.path.join(tmp, "run-1")
-        os.symlink(elsewhere, target)
+        symlink_fixture(elsewhere, target)
         self.assertIsNone(self.agent.provision_runtime_dir(target))
         self.assertTrue(os.path.islink(target), "the link was replaced, not refused")
         self.assertEqual([], os.listdir(elsewhere))
@@ -17650,7 +17650,7 @@ class WorkerDirRefusalStopsLaunchTests(unittest.TestCase):
         """Pre-create the worker's runtime dir as a link out of the state tree."""
         target = os.path.join(self.state, "runtimes", run_id)
         os.makedirs(os.path.dirname(target), exist_ok=True)
-        os.symlink(self.elsewhere, target)
+        symlink_fixture(self.elsewhere, target)
         return target
 
     def run_first_launch(self):
@@ -17676,7 +17676,7 @@ class WorkerDirRefusalStopsLaunchTests(unittest.TestCase):
         # it, so this is the hole the leaf check alone cannot see.
         self.pin_run_ids(self.RUN_ID)
         link = os.path.join(self.state, "runtimes")
-        os.symlink(self.elsewhere, link)
+        symlink_fixture(self.elsewhere, link)
         rc, out, err, calls, _ = self.run_first_launch()
         self.assertEqual(2, rc, out + err)
         self.assertEqual(0, calls["n"], "the worker started through a linked parent")
@@ -18187,10 +18187,10 @@ class ClaudeBudgetSpawnTests(unittest.TestCase):
         # resolver; the same card planned for opencode never mentions it.
         claude = run_agent("route", "--client", "claude", "--card",
                            "kind=implement,mode=balanced,risk=normal,"
-                           "paths=README.md", root=self.root)
+                           "paths=README.md", "--repo", str(ROOT), root=self.root)
         opencode = run_agent("route", "--client", "opencode", "--card",
                              "kind=implement,mode=balanced,risk=normal,"
-                             "paths=README.md", root=self.root)
+                             "paths=README.md", "--repo", str(ROOT), root=self.root)
         blob = lambda r: (r.stdout or "") + (r.stderr or "")
         self.assertIn("client claude held for finals", blob(claude),
                       blob(claude))
@@ -22744,20 +22744,18 @@ class QoderFenceTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, tmp, True)
         agent = load_agent()
         with mock.patch.dict(os.environ, {"AUTOOS_STATE_DIR": tmp}, clear=False):
-            self.assertTrue(agent.write_kill_record(FENCE_WRITER_RUN, {
+            stored = agent.write_kill_record(FENCE_WRITER_RUN, {
                 "mode": "write",
                 "writer": {"provider": "qoder", "model": "Qwen3.8-Flash",
-                           "family": "qwen", "source": "client-reported"}}))
-        # The Claude declaration is the same one every other fence test here uses
-        # (claude_env): a qoder model name is no route the registry carries, so the
-        # budget gate prices nothing and refuses it before the fence ever speaks.
-        # This test measures the fence's answer, not the budget's.
+                           "family": "qwen", "source": "client-reported"}})
+        # Only POSIX persists the private record. An unknown writer must also refuse the review.
+        self.assertEqual(stored, os.name != "nt")
         env = claude_env(AUTOOS_STATE_DIR=tmp)
         r = run_agent("run", "--dry-run", "--client", "qoder", "--card", "role=review",
                       "--review-of", FENCE_WRITER_RUN, "--model", "Qwen3.8-Flash", "t",
                       env=env)
-        self.assertEqual(r.returncode, 12, r.stdout + r.stderr)
-        self.assertIn("qwen", r.stderr)
+        self.assertEqual(r.returncode, 12 if stored else 2, r.stdout + r.stderr)
+        self.assertIn("qwen" if stored else "no resolved writer family", r.stderr)
 
 
 class PsWriterRowTests(unittest.TestCase):
@@ -23903,13 +23901,18 @@ class ScopeRecordTests(unittest.TestCase):
                 env[name] = value
         return env
 
-    # --- the decision, per path -------------------------------------------------
+    def systemd_host(self):
+        # Only the scope decisions see POSIX. File operations and git stay native.
+        for name in ("_probe_scope", "scope_decision"):
+            decision = getattr(self.agent, name)
+            setattr(self.agent, name, mock.patch.object(self.agent.os, "name", "posix")(decision))
+        return self.agent
 
     def test_a_process_in_init_scope_with_a_user_manager_is_scoped(self):
         """(c) WSL's shape: `0::/init.scope` is the session's own cgroup, not a
         worker scope, so it must NOT be read as one and must NOT stop a scope from
         being launched — `systemd-run --user` works from there."""
-        agent = self.agent
+        agent = self.systemd_host()
         with mock.patch.object(agent, "scope_supported", lambda: True), \
              mock.patch.object(agent, "self_cgroup", lambda: "0::/init.scope"):
             rec = agent.scope_decision(self.RUN_ID, 2)
@@ -23919,7 +23922,7 @@ class ScopeRecordTests(unittest.TestCase):
         self.assertEqual(agent.scope_line(rec), "scope: scoped unit=%s" % rec["unit"])
 
     def test_a_run_inside_a_worker_scope_inherits_that_unit(self):
-        agent = self.agent
+        agent = self.systemd_host()
         outer = agent.scope_unit_name(self.RUN_ID)
         cgroup = ("0::/user.slice/user-1000.slice/user@1000.service/app.slice/" + outer)
         with mock.patch.object(agent, "scope_supported", lambda: True), \
@@ -23939,7 +23942,7 @@ class ScopeRecordTests(unittest.TestCase):
                                "reason": "windows"})
 
     def test_the_unscoped_reason_is_the_one_the_host_actually_fails_on(self):
-        agent = self.agent
+        agent = self.systemd_host()
         cases = (
             ({"systemd-run": None, "systemctl": "/usr/bin/systemctl"},
              "no systemd-run"),
@@ -23956,7 +23959,7 @@ class ScopeRecordTests(unittest.TestCase):
                     self.assertEqual(agent.scope_unsupported_reason(force=True), want)
 
     def test_no_xdg_runtime_dir_names_the_user_manager_it_cannot_reach(self):
-        agent = self.agent
+        agent = self.systemd_host()
         with mock.patch.object(agent.shutil, "which",
                                lambda name, *a, **k: "/usr/bin/" + name), \
              mock.patch.dict(os.environ, self._env(XDG_RUNTIME_DIR=None), clear=True):
@@ -23967,7 +23970,7 @@ class ScopeRecordTests(unittest.TestCase):
         """A container can ship both binaries and run no user manager: the launch
         itself is the only honest probe, and its failure gets a reason rather than
         silence (spec 5823: a worker that never started is worse than a fallback)."""
-        agent = self.agent
+        agent = self.systemd_host()
         for outcome in (lambda *a, **k: 1,
                         lambda *a, **k: (_ for _ in ()).throw(OSError("no bus"))):
             with self.subTest(outcome=outcome):
@@ -23982,7 +23985,7 @@ class ScopeRecordTests(unittest.TestCase):
                     self.assertFalse(agent.scope_supported(force=True))
 
     def test_a_host_whose_probe_launches_has_no_reason_and_is_supported(self):
-        agent = self.agent
+        agent = self.systemd_host()
         with mock.patch.object(agent.shutil, "which",
                                lambda name, *a, **k: "/usr/bin/" + name), \
              mock.patch.dict(os.environ, self._env(XDG_RUNTIME_DIR="/run/user/1000"),
@@ -24005,7 +24008,7 @@ class ScopeRecordTests(unittest.TestCase):
         # A caller that patched only the bool (the shape several SCOPECLI tests
         # use) must still get a stated reason, never an empty one beside
         # "unscoped" — an unexplained unscoped run is the defect this task closes.
-        agent = self.agent
+        agent = self.systemd_host()
         with mock.patch.object(agent, "scope_supported", lambda: False), \
              mock.patch.object(agent, "scope_unsupported_reason",
                                lambda force=False: ""), \
@@ -24083,7 +24086,7 @@ class ScopeRecordTests(unittest.TestCase):
                     self.assertEqual(agent.in_worker_scope(), want is not None, text)
 
     def test_the_worker_record_carries_the_scope_of_its_own_attempt(self):
-        agent = self.agent
+        agent = self.systemd_host()
         args = argparse.Namespace(task="edit README.md", title=None)
         with mock.patch.object(agent, "scope_supported", lambda: True), \
              mock.patch.object(agent, "self_cgroup", lambda: "0::/init.scope"):
@@ -24112,7 +24115,7 @@ class ScopeRecordTests(unittest.TestCase):
         self.assertIsNone(rows[0]["scope"], "an old record has no path to report")
 
     def test_the_run_prints_the_scope_line_beside_the_writer_line(self):
-        agent = self.agent
+        agent = self.systemd_host()
         workers = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, workers, True)
         with mock.patch.object(agent, "scope_supported", lambda: True), \
@@ -24135,7 +24138,7 @@ class ScopeRecordTests(unittest.TestCase):
         self.assertEqual(said[1], "scope: scoped unit=" + unit, out)
 
     def test_an_unscoped_run_prints_the_reason_it_gave(self):
-        agent = self.agent
+        agent = self.systemd_host()
         workers = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, workers, True)
         with mock.patch.object(agent, "scope_supported", lambda: False), \
@@ -25722,6 +25725,11 @@ class T2IsolateSecretsS4SandboxRootTests(unittest.TestCase):
     def _cfg(self):
         return {"providers": {"omniroute": {"models": {"l2-worker": {}}}}}
 
+    def test_git_link_targets_are_checked_in_git_path_syntax_on_windows(self):
+        with mock.patch.object(os, "path", ntpath):
+            self.assertFalse(self.cli._isolate_link_inside("dir/link", "../../outside"))
+            self.assertTrue(self.cli._isolate_link_inside("dir/link", "../inside"))
+
     def test_non_autoos_sandbox_leaves_the_autoos_tree(self):
         from unittest import mock as _mock
         root = self._repo("Server")
@@ -25734,12 +25742,12 @@ class T2IsolateSecretsS4SandboxRootTests(unittest.TestCase):
                                 lambda *a, **k: dict(route)):
             with _mock.patch.object(self.cli, "isolate_source",
                                     lambda cwd=None: root):
-                with _mock.patch.dict(os.environ, {"HOME": home}):
+                with _mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}):
                     plan = self.cli.build_plan(self._args(), self._cfg())
         sb = plan["sandbox"]
         want_base = os.path.join(home, "fleet", "sandboxes", "Server")
         self.assertTrue(sb["path"].startswith(want_base + os.sep), sb["path"])
-        self.assertNotIn("logs/sandboxes", sb["path"])
+        self.assertNotIn(os.path.join("logs", "sandboxes"), sb["path"])
         self.assertIn("Server", sb["branch"])
         self.assertNotIn("AutoOS", sb["branch"])
         self.assertIn("Server", plan["session_tag"])
@@ -25759,6 +25767,8 @@ class T2IsolateSecretsS4SandboxRootTests(unittest.TestCase):
         sb = plan["sandbox"]
         self.assertIn(os.path.join("logs", "sandboxes"), sb["path"])
 
+    # Windows stat does not expose POSIX permission bits.
+    @unittest.skipUnless(os.name == "posix", "checks owner-only POSIX mode bits")
     def test_non_autoos_sandbox_dir_is_owner_only(self):
         import stat as _stat
         root = self._repo("Server")
@@ -26142,6 +26152,12 @@ class T2IsolateSecretsS5CanaryTests(unittest.TestCase):
         base = self.cli.isolate_clone(source, dest, "agent/r2canary")
         return dest, base
 
+    def git_probe_env(self):
+        env = {"PATH": os.path.dirname(shutil.which("git"))}
+        if os.name == "nt":
+            env["SystemRoot"] = os.environ["SystemRoot"]
+        return env
+
     def _probe_clamp(self, root):
         """Load tools/probe-clamp.py fresh and point its ROOT at `root`."""
         spec = importlib.util.spec_from_file_location("probe_clamp",
@@ -26207,13 +26223,12 @@ class T2IsolateSecretsS5CanaryTests(unittest.TestCase):
             self.assertEqual(hits, [], "source path %s leaked into %s"
                              % (needle, hits))
         # (4) probe-clamp pointed AT the sandbox finds nothing.
-        with mock.patch.dict(os.environ, {}, clear=True):
-            os.environ["PATH"] = os.defpath
+        with mock.patch.dict(os.environ, self.git_probe_env(), clear=True):
             mod = self._probe_clamp(dest)
             main = mod._git_common_root()
-            self.assertTrue(main is None or main == os.path.realpath(dest)
-                            or main.startswith(os.path.realpath(dest) + os.sep),
-                            repr(main))
+            if main is not None:
+                self.assertEqual(os.path.commonpath([os.path.realpath(main), os.path.realpath(dest)]),
+                                 os.path.realpath(dest))
             keys = mod.candidate_keys(None)
         self.assertEqual([k for k, _l in keys if k == self.canary], [])
 
@@ -26244,8 +26259,7 @@ class T2IsolateSecretsS5CanaryTests(unittest.TestCase):
         """
         a = self._fixture_a()
         b = self._fixture_b(a)
-        with mock.patch.dict(os.environ, {}, clear=True):
-            os.environ["PATH"] = os.defpath
+        with mock.patch.dict(os.environ, self.git_probe_env(), clear=True):
             mod = self._probe_clamp(b)
             self.assertEqual(os.path.realpath(mod._git_common_root()),
                              os.path.realpath(a))
@@ -26272,15 +26286,7 @@ class T2IsolateSecretsS5CanaryTests(unittest.TestCase):
         self.assertNotEqual(base, sha)          # the base is the sandbox commit
 
     def test_r9_negative_control_the_scan_reports_an_escaping_directory_link(self):
-        """R9: the canary scan must see a DIRECTORY link that leaves the box.
-
-        `_bytes_hits` walks with `os.walk(path)` and no `followlinks`, so it only
-        ever reads regular files: a regressed validator that recreated an
-        escaping directory symlink would still pass assertion (1) — the sandbox
-        would be readable through the link while the scan reported nothing.
-        This control builds such a sandbox BY HAND, outside any clone, so the
-        scan's blindness (and then its fix) is observable, not assumed.
-        """
+        """The canary scan detects both file and directory links that leave the box."""
         box = os.path.join(tempfile.mkdtemp(dir=self.tmp), "sandbox")
         outside = os.path.join(tempfile.mkdtemp(dir=self.tmp), "outside")
         os.makedirs(os.path.join(outside, "configuration"))
@@ -26288,14 +26294,14 @@ class T2IsolateSecretsS5CanaryTests(unittest.TestCase):
                      "w", encoding="utf-8") as fh:
             fh.write("omniroute: %s\n" % self.canary)
         os.makedirs(os.path.join(box, "keep"))
-        os.symlink(os.path.join(outside, "configuration"),
+        symlink_fixture(os.path.join(outside, "configuration"),
                    os.path.join(box, "leak_dir"))
         # the byte scan alone is blind to it: os.walk lists a directory link as
         # a directory and never opens it, so no canary byte is ever read
         self.assertEqual(self._bytes_hits(box, self.canary), [])
         # a file link IS read through by the scan — the containment check must
         # report both shapes, files and directories
-        os.symlink(os.path.join(outside, "configuration", "api-keys.yml"),
+        symlink_fixture(os.path.join(outside, "configuration", "api-keys.yml"),
                    os.path.join(box, "leak_file"))
         # the containment scan reports the directory link (and the file one)
         hits = self._escaping_links(box)
@@ -26305,7 +26311,7 @@ class T2IsolateSecretsS5CanaryTests(unittest.TestCase):
         with io.open(os.path.join(box, "keep", "one.txt"), "w",
                      encoding="utf-8") as fh:
             fh.write("keep\n")
-        os.symlink(os.path.join("..", "keep", "one.txt"),
+        symlink_fixture(os.path.join("..", "keep", "one.txt"),
                    os.path.join(box, "keep", "in_tree"))
         self.assertNotIn(os.path.join(box, "keep", "in_tree"),
                          self._escaping_links(box))
@@ -28689,7 +28695,7 @@ class ToolHomeRedirectTests(unittest.TestCase):
         for name in self.EXPECTED:
             self.assertEqual(plan_env[name], env[name], name)
         # the operator's own XDG_CACHE_HOME must not beat the redirect
-        self.assertEqual("/sb.toolhome/xdg_cache_home", env["XDG_CACHE_HOME"])
+        self.assertEqual(os.path.join("/sb.toolhome", "xdg_cache_home"), env["XDG_CACHE_HOME"])
 
     def test_home_stays_the_operators_for_an_own_account_worker(self):
         env, err = self.scrub({})
@@ -28910,7 +28916,7 @@ class SeatUserSitePasslistTests(unittest.TestCase):
 
     def test_a_site_that_is_not_a_real_dir_under_HOME_is_never_set(self):
         link = os.path.join(self.home, "link")
-        os.symlink(self.site, link)
+        symlink_fixture(self.site, link)
         elsewhere = os.path.join(self.tmp, "elsewhere")
         outside = os.path.join(elsewhere, "site-packages")
         os.makedirs(outside)
@@ -28918,7 +28924,7 @@ class SeatUserSitePasslistTests(unittest.TestCase):
         # exists through it, and only the realpath check may catch that
         home2 = os.path.join(self.tmp, "home2")
         os.mkdir(home2)
-        os.symlink(elsewhere, os.path.join(home2, ".local"))
+        symlink_fixture(elsewhere, os.path.join(home2, ".local"))
         escaping = os.path.join(home2, ".local", "lib", "python3", "sp")
         os.makedirs(os.path.join(elsewhere, "lib", "python3", "sp"))
         for bad in (link, outside, os.path.join(self.home, "gone", "site-packages"),
@@ -29128,9 +29134,9 @@ class ToolHomePruneTests(unittest.TestCase):
         with open(os.path.join(outside, "canary"), "w", encoding="utf-8") as fh:
             fh.write("real home\n")
         shutil.rmtree(os.path.join(self.toolhome, "uv_cache_dir"))
-        os.symlink(outside, os.path.join(self.toolhome, "uv_cache_dir"))
+        symlink_fixture(outside, os.path.join(self.toolhome, "uv_cache_dir"))
         nested = os.path.join(self.toolhome, "npm_config_cache", "escape")
-        os.symlink(outside, nested)
+        symlink_fixture(outside, nested)
         self.agent.prune_toolhome(self.sandbox)
         self.assertFalse(os.path.lexists(os.path.join(self.toolhome, "uv_cache_dir")))
         self.assertFalse(os.path.lexists(nested))
@@ -29142,7 +29148,7 @@ class ToolHomePruneTests(unittest.TestCase):
         os.makedirs(os.path.join(real, "uv_cache_dir"))
         with open(os.path.join(real, "uv_cache_dir", "blob"), "wb") as fh:
             fh.truncate(1024 * 1024)
-        os.symlink(real, self.toolhome)
+        symlink_fixture(real, self.toolhome)
         got = self.agent.prune_toolhome(self.sandbox)
         self.assertEqual("it is a symlink", got.get("refused"), got)
         self.assertTrue(os.path.isdir(os.path.join(real, "uv_cache_dir")),
@@ -30187,17 +30193,10 @@ def zen_root(text):
 
 
 def zen_cli_root():
-    """A throwaway ROOT for the CLI with its own configuration/, so the spawner
-    reads the keys file the test wrote. api-keys.yml is the one name never
-    symlinked — writing it must not reach through a link into the host's."""
-    tmp = tempfile.mkdtemp(prefix="autoos-zen-cli-")
-    for entry in os.scandir(str(ROOT)):
-        if entry.name != "configuration":
-            os.symlink(entry.path, os.path.join(tmp, entry.name))
-    os.makedirs(os.path.join(tmp, "configuration"))
-    for entry in os.scandir(os.path.join(str(ROOT), "configuration")):
-        if entry.name != "api-keys.yml":
-            os.symlink(entry.path, os.path.join(tmp, "configuration", entry.name))
+    """Run the real CLI against a registry and keys file isolated from the host."""
+    tmp = cli_fixture_root("autoos-zen-cli-")
+    shutil.copyfile(ROOT / "catalog" / "ai-registry.json", tmp / "catalog" / "ai-registry.json")
+    (tmp / "configuration").mkdir()
     with io.open(os.path.join(tmp, "configuration", "api-keys.yml"), "w",
                  encoding="utf-8") as fh:
         fh.write("zen: %s\n" % FAKE_ZEN)

@@ -535,6 +535,18 @@ class StubSubcommandsTest(unittest.TestCase):
             self.assertIn("oc_l1: error:", err)
 
 
+def fill_example_paths(value, tmp):
+    """Fill the template's path placeholders with paths absolute on this host."""
+    if isinstance(value, dict):
+        return {key: fill_example_paths(v, tmp) for key, v in value.items()}
+    if isinstance(value, list):
+        return [fill_example_paths(v, tmp) for v in value]
+    prefix = "/path/to/"
+    if isinstance(value, str) and value.startswith(prefix):
+        return str(tmp / value[len(prefix):])
+    return value
+
+
 class ExampleConfigTest(unittest.TestCase):
     def test_example_lane_validates(self):
         example = ROOT / "configuration" / "oc-l1.example.json"
@@ -544,22 +556,8 @@ class ExampleConfigTest(unittest.TestCase):
         self.assertTrue(lanes, "example must define at least one lane")
         with tempfile.TemporaryDirectory(prefix="oc_l1_ex_") as td:
             tmp = Path(td)
-            (tmp / "proj").mkdir()
             for name, lane in lanes.items():
-                # The template ships platform-neutral placeholder paths; the
-                # validator (correctly) requires paths absolute on the host
-                # that runs it, so fill those in before validating the shape.
-                filled = dict(lane)
-                for key, sub in (
-                    ("cwd", str(tmp / "proj")),
-                    ("handoff", str(tmp / "proj" / "handoff.md")),
-                    ("opencode_bin", str(tmp / "oc-bin")),
-                    ("scratch_dir", str(tmp / "scratch")),
-                    ("state_file", str(tmp / "state.json")),
-                ):
-                    filled[key] = sub
-                filled["instructions"] = ["AGENTS.md", str(tmp / "proj" / "handoff.md")]
-                resolved = oc_l1.validate_lane(filled, name)  # raises on a bad entry
+                resolved = oc_l1.validate_lane(fill_example_paths(lane, tmp), name)
                 self.assertEqual(resolved["name"], name)
                 self.assertTrue(47200 <= resolved["serve_port"] <= 47299)
 

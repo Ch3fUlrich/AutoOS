@@ -278,12 +278,10 @@ class BackupTests(unittest.TestCase):
                 "a refused write must not leave a backup either",
             )
 
+    @unittest.skipUnless(os.name == "posix", "the symlink race requires O_NOFOLLOW")
     def test_a_symlink_that_appears_after_the_check_leaves_no_backup(self):
-        # The islink() check above is best-effort; O_NOFOLLOW is what actually
-        # refuses the write. When the link appears in between, copy2 has already
-        # run, so the refusal path used to leave a backup of the target's bytes
-        # behind — a file AutoOS created for a config it never touched, which
-        # contradicts the docstring's "not a backup ... is changed".
+        # Only the POSIX open flag can refuse a link after the islink pre-check.
+        # copy2 has already run at that point, so the refusal must undo the backup.
         module = load_module()
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "opencode.json"

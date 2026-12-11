@@ -68,7 +68,7 @@ def unprobeable(pid):
 
 
 def write_text(path, text, mtime=NOW):
-    with io.open(path, "w", encoding="utf-8") as fh:
+    with io.open(path, "w", encoding="utf-8", newline="") as fh:
         fh.write(text)
     os.utime(path, (mtime, mtime))
 

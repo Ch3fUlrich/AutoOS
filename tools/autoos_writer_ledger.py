@@ -276,8 +276,7 @@ def _main_checkout_logs_dir():
         return None
     if not common or "\n" in common or "\x00" in common:
         return None
-    if not os.path.isabs(common):
-        common = os.path.normpath(os.path.join(root, common))
+    common = os.path.normpath(os.path.join(root, common))
     if common == root:
         return None
     return os.path.join(os.path.dirname(common), "logs")
