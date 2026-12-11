@@ -1494,6 +1494,11 @@ def _isolate_build(root: str, path: str, source_sha: str, allowed: list, review_
         root, _isolate_batch_entries(root, source_sha, allowed), path))
     if review_base is not None:
         write_review_diff(root, path, review_base, allowed)
+        # The source may track this name as a symlink. With core.symlinks=false (Git for
+        # Windows) `git add` keeps an existing 120000 entry for the plain file that replaced
+        # it, so the patch would ride as a "link". Drop the entry first: a new one is 100644.
+        subprocess.run(["git", "-C", path, "update-index", "--force-remove", "--",
+                        REVIEW_DIFF_FILE], check=True, stdin=subprocess.DEVNULL)
         subprocess.run(["git", "-C", path, "add", "-f", "--", REVIEW_DIFF_FILE], check=True,
                        stdin=subprocess.DEVNULL)
     subprocess.run(["git", "-C", path, "-c", "user.name=autoos-worker",
