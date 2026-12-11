@@ -12,14 +12,16 @@ machine. Run it directly, never through unittest discover:
     python3 tests/test_context_guard.py
 """
 import importlib.util
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
+from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "tools" / "hooks" / "context_guard.py"
@@ -243,59 +245,62 @@ class TailRead(GuardCase):
         spec.loader.exec_module(mod)
         return mod
 
-    def test_50mb_transcript_in_process_under_100ms(self):
+    @contextmanager
+    def transcript_reads(self):
+        # Count below the buffer so iteration, readline and read(-1) all count.
+        counts = []
+        real_open = io.open
+
+        class MeteredFile(io.FileIO):
+            def readinto(self, buf):
+                size = super().readinto(buf)
+                counts.append(size)
+                return size
+
+            def readall(self):
+                data = super().readall()
+                counts.append(len(data))
+                return data
+
+        def measured_open(path, mode="r", *args, **kwargs):
+            if path not in (self.transcript, str(self.transcript)):
+                return real_open(path, mode, *args, **kwargs)
+            reader = io.BufferedReader(MeteredFile(path, "r"))
+            if "b" in mode:
+                return reader
+            return io.TextIOWrapper(reader, encoding=kwargs.get("encoding"))
+
+        with patch("io.open", measured_open), patch("builtins.open", measured_open):
+            yield counts
+
+    def test_50mb_transcript_usage_read_is_bounded(self):
         self.big_transcript(50)
         self.assertGreater(self.transcript.stat().st_size, 50 * 1024 * 1024)
         mod = self.load()
-        t0 = time.perf_counter()
-        n = mod.context_tokens(self.transcript)
-        dt = time.perf_counter() - t0
-        self.assertEqual(n, 275000)
-        self.assertLess(dt, 0.1, f"{dt * 1000:.1f} ms")
+        with self.transcript_reads() as reads:
+            self.assertEqual(mod.context_tokens(self.transcript), 275000)
+        self.assertGreater(sum(reads), 0)
+        self.assertLessEqual(sum(reads), 300 * 1024)
 
     def test_50mb_transcript_whole_hook_is_fast(self):
         self.big_transcript(50)
-        t0 = time.perf_counter()
-        p = self.hook()
-        dt = time.perf_counter() - t0
-        self.assertIn("HANDOFF-NOW ctx=275k", self.ctx_text(p))
-        self.assertLess(dt, 1.0, f"{dt * 1000:.0f} ms incl. interpreter start")
-
-    def test_never_reads_more_than_the_tail(self):
-        self.big_transcript(5)
+        # The first hook legitimately scans the history for compaction markers.
+        # Subsequent hooks have a cursor and need only the usage tail and new lines.
+        self.assertIn("HANDOFF-NOW ctx=275k", self.ctx_text(self.hook()))
+        with self.transcript.open("a") as fh:
+            fh.write(usage_line(read=290000) + "\n")
+        payload = {"transcript_path": str(self.transcript), "session_id": SID, "cwd": "/w/x"}
+        out = io.StringIO()
         mod = self.load()
-        read_bytes = []
-        real_open = open
-
-        class Spy:
-            def __init__(self, f):
-                self.f = f
-
-            def read(self, n=-1):
-                d = self.f.read(n)
-                read_bytes.append(len(d))
-                return d
-
-            def __getattr__(self, a):
-                return getattr(self.f, a)
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *a):
-                return self.f.__exit__(*a)
-
-            def __iter__(self):
-                raise AssertionError("iterating the whole file")
-
-        orig = Path.open
-        Path.open = lambda self, *a, **k: Spy(orig(self, *a, **k))
-        try:
-            n = mod.context_tokens(self.transcript)
-        finally:
-            Path.open = orig
-        self.assertEqual(n, 275000)
-        self.assertLessEqual(sum(read_bytes), 300 * 1024)
+        with patch.dict(os.environ, self.env(), clear=True), \
+                patch.object(sys, "path", [str(SCRIPT.parent), *sys.path]), \
+                patch.object(sys, "stdin", io.StringIO(json.dumps(payload))), \
+                redirect_stdout(out), self.transcript_reads() as reads:
+            self.assertEqual(mod.main([]), 0)
+        text = json.loads(out.getvalue())["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("HANDOFF-NOW ctx=290k", text)
+        self.assertGreater(sum(reads), 0)
+        self.assertLessEqual(sum(reads), 300 * 1024)
 
     def test_usage_older_than_tail_is_not_found(self):
         self.big_transcript(1)

@@ -39,11 +39,14 @@ rec = os.environ["%s"]
 # allowlist, and a test can only pin that if the fake reports the whole set
 # (values never travel - a token in a test artifact is the leak being tested)
 names = sorted(os.environ)
-with open(rec, "w", encoding="utf-8") as f:
+# Readers use the record's existence as their readiness signal.
+pending = f"{rec}.{os.getpid()}.tmp"
+with open(pending, "w", encoding="utf-8") as f:
     json.dump({"argv": sys.argv[1:], "env_names": names, "pid": os.getpid(),
                "guard_role": os.environ.get("AUTOOS_GUARD_ROLE"),
                "l1_inbox": os.environ.get("AUTOOS_L1_INBOX"),
                "agent_layer": os.environ.get("AUTOOS_AGENT_LAYER")}, f)
+os.replace(pending, rec)
 sys.stderr.write("%s\\n")
 sys.stderr.flush()
 import time
@@ -342,6 +345,8 @@ def pid_alive(pid):
 
 
 def wait_file(path, seconds=5):
-    deadline = time.time() + seconds
-    while not Path(path).is_file() and time.time() < deadline:
+    deadline = time.monotonic() + seconds
+    while not Path(path).is_file():
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"timed out waiting for {path}")
         time.sleep(0.1)
