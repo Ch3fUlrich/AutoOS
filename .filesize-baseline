@@ -1,4 +1,3 @@
-.agents/skills/mcp-servers-setup/SKILL.md 619
 .agents/skills/swarm-orchestration/AGENT_ORCHESTRATION_RATIONALE.md 603
 .agents/skills/swarm-orchestration/custom_orchestration/orchestrator_scaffold.py 666
 .agents/skills/unattended-orchestration/HandoffCore.psm1 1616

@@ -151,7 +151,7 @@ rerun, and one found on ten rows costs seconds.
 2. **Test-driven and fast.** Failing test first ([`AGENTS.md`](../../../../AGENTS.md) §5). A test that needs minutes is split until the inner loop takes seconds.
 3. **The data ladder** (synthetic data with a known output → a small, varied real batch → the
    full data once, at the end) is owned by
-   [`coding-principles` Principle 10](../../coding-principles/SKILL.md). Follow it there. What
+   `coding-principles` Principle 10 (plangraph skill). Follow it there. What
    orchestration adds:
    - an investigator or L2/L3 brief never asks for a full-data pass to answer a question;
    - it names the small batch and says that a full run needs L1's approval.
