@@ -273,6 +273,8 @@ class WorkflowShellTests(unittest.TestCase):
     """Run the workflow shell blocks with a local stand-in for curl."""
 
     def setUp(self):
+        if os.name == "nt":
+            self.skipTest("POSIX-only: stub executables and bash")
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.bin = os.path.join(self.tmp.name, "bin")
