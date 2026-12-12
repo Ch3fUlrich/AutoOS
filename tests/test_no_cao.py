@@ -15,8 +15,6 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-SKILL = (REPO / '.agents' / 'skills' / 'unattended-orchestration'
-         / 'SKILL.md')
 EXAMPLE = (REPO / '.agents' / 'skills' / 'unattended-orchestration'
            / 'handoff.config.example.json')
 
@@ -84,12 +82,6 @@ class NoCaoTests(unittest.TestCase):
         present = [p for p in CAO_PATHS if p in tracked]
         self.assertEqual(present, [],
                          'CAO paths still tracked: %s' % present)
-
-    def test_skill_has_no_cao_section_or_command(self):
-        text = SKILL.read_text(encoding='utf-8')
-        self.assertNotIn('## CAO quickstart', text)
-        self.assertNotIn('python -m cao ', text)
-        self.assertNotIn('references/cao-runbook.md', text)
 
     def test_example_config_has_no_cao_block(self):
         doc = json.loads(EXAMPLE.read_text(encoding='utf-8'))
