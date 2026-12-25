@@ -9,7 +9,7 @@
 
 ### Docker services won't start
 
-**Symptom**: `docker compose up -d` fails, or omnigraph-server/MinIO unreachable.
+**Symptom**: `docker compose up -d` fails, or the local server (omnigraph-local) or its MinIO unreachable.
 
 ```powershell
 # Check Docker is running
@@ -230,15 +230,12 @@ serena project health-check --project ${CODE_ROOT}
 If everything is broken and you want to start fresh:
 
 ```powershell
-# Stop and remove containers
+# Stop and remove the containers AND the local stack's named volume.
+# WARNING: `down -v` deletes the whole LOCAL graph (all local memories and indices in the
+# offline profile's MinIO volume). Central memory is not touched. There is no ./data folder.
 cd ${AGENT_SKILLS_ROOT}/infra/mcp-servers
 docker compose --env-file .env.shared --env-file .env.client `
-  -f docker-compose.client.yml --profile offline down
-
-# Remove data (warning: deletes all memories and indices)
-# NOTE: MinIO data is a bind mount (./data/minio) and survives `down -v` —
-# it has to be deleted explicitly.
-Remove-Item -Recurse -Force .\data
+  -f docker-compose.client.yml --profile offline down -v
 
 # Remove installed tools
 uv tool uninstall serena-agent

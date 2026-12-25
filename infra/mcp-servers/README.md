@@ -114,7 +114,7 @@ The client scripts do not assume either. They ask docker what is actually runnin
 
 | Concern | How it is resolved | Explicit override |
 |---|---|---|
-| Docker network | `docker inspect omnigraph-server` → the network it is attached to; falls back to `mcp-server_mcp-net` when the stack is not on this host | `OMNI_NET=…` |
+| Docker network | `docker inspect` of the local server container (`omnigraph-local`, then the older `omnigraph-server`; names in [`local-stack.env`](local-stack.env)) → the network it is attached to; falls back to `mcp-client_client-net` when the stack is not on this host | `OMNI_NET=…` |
 | S3 endpoint | `http://omnigraph-minio:9000` — identical on both | `OMNI_S3=…` |
 | Token | `$OMNIGRAPH_TOKEN`, else this repo's `.env.shared` | `export OMNIGRAPH_TOKEN=…` |
 
@@ -354,8 +354,7 @@ mcp-servers/
 │   ├── INSTALL-GUIDE.md                 # Manual step-by-step setup
 │   └── OBSERVABILITY-MCP-SETUP.md       # Sentry / Datadog
 │
-├── data/                                # Persistent runtime data (auto-created)
-│   └── minio/                           # MinIO object store (bind mount — survives `down -v`)
+├── local-stack.env                      # Names of the local (offline-profile) stack: container, network — the one place
 │
 ├── docker-compose.client.yml            # Developer-machine tools (serena, graphify image)
 ├── .env.shared / .env.client                    # Secrets (OMNIGRAPH_TOKEN, MinIO creds, …)

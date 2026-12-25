@@ -9,7 +9,28 @@ class TestOmniEnv(unittest.TestCase):
         mock_inspect.return_value = "custom-network  "
         net = _omni_env.detect_network()
         self.assertEqual(net, "custom-network")
-        mock_inspect.assert_called_once_with("omnigraph-server", "{{range $n,$_ := .NetworkSettings.Networks}}{{$n}} {{end}}")
+        mock_inspect.assert_called_once_with("omnigraph-local", "{{range $n,$_ := .NetworkSettings.Networks}}{{$n}} {{end}}")
+
+    @patch("_omni_env._inspect")
+    def test_detect_server_only_the_new_name(self, mock_inspect):
+        mock_inspect.side_effect = lambda c, f: "net-new " if c == "omnigraph-local" else None
+        self.assertEqual(_omni_env.detect_server(), ("omnigraph-local", "net-new", True))
+
+    @patch("_omni_env._inspect")
+    def test_detect_server_only_the_old_name(self, mock_inspect):
+        mock_inspect.side_effect = lambda c, f: "net-old " if c == "omnigraph-server" else None
+        self.assertEqual(_omni_env.detect_server(), ("omnigraph-server", "net-old", True))
+
+    @patch("_omni_env._inspect")
+    def test_detect_server_new_name_wins_over_old(self, mock_inspect):
+        mock_inspect.side_effect = lambda c, f: "net-" + c
+        self.assertEqual(_omni_env.detect_server()[0], "omnigraph-local")
+
+    @patch("_omni_env._inspect")
+    def test_detect_server_none(self, mock_inspect):
+        mock_inspect.return_value = None
+        self.assertEqual(_omni_env.detect_server(),
+                         ("omnigraph-local", "mcp-client_client-net", False))
 
     @patch("_omni_env._inspect")
     def test_detect_network_fallback(self, mock_inspect):

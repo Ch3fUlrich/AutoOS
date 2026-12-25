@@ -84,7 +84,7 @@ reports rather than edits.
 [`setup-sync.ps1`](setup-sync.ps1) (Windows) and [`setup-sync.sh`](setup-sync.sh)
 (Linux/macOS/WSL) configure **and schedule** the sync in one command. They read
 `OMNIGRAPH_TOKEN` from `../.env.shared`, detect the docker network from the **running**
-`omnigraph-server`, write `.env`, prove it with a dry run, and only then register the
+the running local server container (`omnigraph-local`, or the older `omnigraph-server`), write `.env`, prove it with a dry run, and only then register the
 Scheduled Task / systemd timer (default: every 5 minutes).
 
 ```powershell

@@ -32,6 +32,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mcp_root="$(cd "$here/.." && pwd)"
 repo="$(cd "$mcp_root/../.." && pwd)"
 shared="$mcp_root/.env.shared"
+# shellcheck source=local-stack.sh
+. "$here/local-stack.sh"      # LS_*: the local stack's names (one place: ../local-stack.env)
 claude_json="$HOME/.claude.json"
 IMAGE="omnigraph-mcp:latest"
 CODE_ROOT="$(cd "$repo/.." && pwd)"
@@ -67,16 +69,13 @@ esac
 ok "token found in .env.shared (${#TOKEN} chars) — never printed"
 
 # --- 2. the network, from the RUNNING container ----------------------------------------
+local_stack_detect
 NET=""
-if command -v docker >/dev/null 2>&1; then
-  NET="$(docker inspect omnigraph-server \
-    --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}' 2>/dev/null \
-    | sed '/^$/d' | head -1)"
-fi
+[ "$LS_FOUND" = 1 ] && NET="$LS_NET"
 if [ -n "$NET" ]; then
-  ok "docker network detected: $NET"
+  ok "docker network detected: $NET (server container $LS_NAME)"
 else
-  bad "omnigraph-server is not running — the network cannot be detected and the bridge has
+  bad "$LS_CONTAINER (or the older $LS_LEGACY) is not running — the network cannot be detected and the bridge has
      nothing to talk to. Start the stack, then re-run:
        cd $mcp_root && docker compose --env-file .env.shared --env-file .env.client -f docker-compose.client.yml --profile offline up -d"
 fi
@@ -236,7 +235,7 @@ if [ "$HAVE_IMAGE" = 1 ] && [ -n "$NET" ] && [ "$CHECK" = 0 ]; then
       '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"p","version":"1"}}}' \
       '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"snapshot","arguments":{}}}' \
       | timeout 90 docker run -i --rm --network "$NET" \
-          -e OMNIGRAPH_BASE_URL=http://omnigraph-server:8080 \
+          -e OMNIGRAPH_BASE_URL="$(local_stack_url)" \
           -e "OMNIGRAPH_GRAPH_ID=$g" -e "OMNIGRAPH_TOKEN=$TOKEN" "$IMAGE" 2>/dev/null \
       | "$PY" -c "
 import sys, json

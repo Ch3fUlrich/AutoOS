@@ -2,8 +2,8 @@
   sync-windows.ps1 — Windows / Docker Desktop adaptation of omnigraph-sync.sh.
 
   On Docker Desktop, `--network host` cannot reach the local server on 127.0.0.1,
-  so the CLI container runs on the compose network (mcp-server_mcp-net) and
-  addresses the LOCAL server as http://omnigraph-server:8080 and the CENTRAL
+  so the CLI container runs on the compose network (mcp-client_client-net) and
+  addresses the LOCAL server as http://omnigraph-local:8080 and the CENTRAL
   server at its public URL. Data is piped over stdin (no bind-mount path issues).
 
   MULTI-GRAPH: per-project isolation means every project graph must sync, not
@@ -77,13 +77,17 @@ $LOCAL_TOKEN   = Need 'LOCAL_TOKEN'
 #   $LOCAL_URL     — as seen from inside the CLI container (compose service name)
 #   $LOCAL_API_URL — as seen from this host (the published port), for direct HTTP calls
 # Using the container name from the host (or 127.0.0.1 from inside a container) fails.
-$LOCAL_URL     = if ($env:LOCAL_URL_CONTAINER) { $env:LOCAL_URL_CONTAINER } else { 'http://omnigraph-server:8080' }
-$LOCAL_API_URL = if ($env:LOCAL_URL) { $env:LOCAL_URL } else { 'http://127.0.0.1:8080' }
+# The default container name and network come from the one names file (local-stack.ps1);
+# a legacy-named container is found the same way setup-sync.ps1 finds it.
+. (Join-Path $here 'local-stack.ps1')
+$LS            = Get-LocalStack
+$LOCAL_URL     = if ($env:LOCAL_URL_CONTAINER) { $env:LOCAL_URL_CONTAINER } else { $LS.Url }
+$LOCAL_API_URL = if ($env:LOCAL_URL) { $env:LOCAL_URL } else { "http://127.0.0.1:$($LS.Port)" }
 $DEVICE     = if ($env:DEVICE) { $env:DEVICE } else { $env:COMPUTERNAME }
 # Optional: central viewer, for source-IP sync attribution (see the header).
 $VIEWER_URL = $env:VIEWER_URL
 $IMAGE      = if ($env:OMNIGRAPH_IMAGE) { $env:OMNIGRAPH_IMAGE } else { 'modernrelay/omnigraph-server:v0.13.0@sha256:f664cab63d746d7f1fb66d51bf2869363b481f094366853c4e7741b5e96645c1' }
-$NET        = if ($env:DOCKER_NET) { $env:DOCKER_NET } else { 'mcp-server_mcp-net' }
+$NET        = if ($env:DOCKER_NET) { $env:DOCKER_NET } else { $LS.Net }
 $BACKUP_DIR = if ($env:BACKUP_DIR) { $env:BACKUP_DIR } else { Join-Path $here 'backups' }
 $PY         = if ($env:PYTHON) { $env:PYTHON } else { 'python' }
 $BRANCH     = "device/$DEVICE"

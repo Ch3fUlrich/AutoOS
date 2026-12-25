@@ -4369,7 +4369,7 @@ PY
 #     systemd user manager and desktop sessions load at login, and
 #   * sourced from ~/.bashrc / ~/.zshrc when OMNIGRAPH_TOKEN is not set yet.
 # The token is the [token] argument, else $OMNIGRAPH_TOKEN, else the local
-# omnigraph-server container, else whatever the file already had. Never invented,
+# local omnigraph server container (current or legacy name), else whatever the file already had. Never invented,
 # never printed. Read-modify-write: other keys in the file are kept.
 # OMNIGRAPH_ENV_STATE is "written" or "unchanged" when it returns, so a caller
 # that reports its own idempotency (omnigraph-client) can say the same thing.
@@ -4383,8 +4383,17 @@ write_omnigraph_env() {
     fi
     local token="${2:-${OMNIGRAPH_TOKEN:-}}"
     if [[ -z "$token" ]] && has_cmd docker; then
-        token="$(docker inspect omnigraph-server --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null \
-            | sed -n 's/^OMNIGRAPH_SERVER_BEARER_TOKEN=//p' | head -n 1)" || token=""
+        # The container names come from infra/mcp-servers/local-stack.env (current name
+        # first, then the legacy one); the defaults below are the same two names.
+        local _og_names _og_c
+        _og_names="$(sed -nE 's/^LOCAL_SERVER(_LEGACY)?_CONTAINER=([^#[:space:]]*).*/\2/p' \
+            "${AUTOOS_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}/infra/mcp-servers/local-stack.env" 2>/dev/null)"
+        [[ -n "$_og_names" ]] || _og_names=$'omnigraph-local\nomnigraph-server'
+        while IFS= read -r _og_c; do
+            token="$(docker inspect "$_og_c" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null \
+                | sed -n 's/^OMNIGRAPH_SERVER_BEARER_TOKEN=//p' | head -n 1)" || token=""
+            [[ -n "$token" ]] && break
+        done <<< "$_og_names"
     fi
 
     local status rc=0

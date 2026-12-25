@@ -17,7 +17,7 @@ Safety:
 Usage:
   python pull_graph.py <graph> --source-url URL --source-token T \
                                --target-url URL --target-token T \
-                               --backup <file.jsonl> [--net mcp-server_mcp-net]
+                               --backup <file.jsonl> [--net mcp-client_client-net]
 """
 
 import argparse
@@ -92,6 +92,21 @@ def purge(url, token, graph, recs):
             mutate(url, token, graph, f"query purge_{ntype.lower()}_{i}() {{\n  {stmts}\n}}")
 
 
+def _default_net():
+    """LOCAL_NET_DEFAULT from ../local-stack.env, the one place the local stack's names live."""
+    import os
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "local-stack.env")
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.split("#", 1)[0].strip()
+                if line.startswith("LOCAL_NET_DEFAULT="):
+                    return line.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return "mcp-client_client-net"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("graph")
@@ -103,10 +118,11 @@ def main():
     ap.add_argument("--target-token", required=True)
     ap.add_argument("--target-load-url",
                     help="target URL reachable FROM INSIDE the CLI container (the load runs "
-                         "there), e.g. http://omnigraph-server:8080. Defaults to --target-url — "
+                         "there), e.g. http://omnigraph-local:8080. Defaults to --target-url — "
                          "which is WRONG for 127.0.0.1: inside a container that is the container "
                          "itself and the load dies with 'Connection refused'.")
-    ap.add_argument("--net", default="mcp-server_mcp-net")
+    ap.add_argument("--net", default=_default_net(),
+                    help="docker network of the local server (default: LOCAL_NET_DEFAULT of ../local-stack.env)")
     ap.add_argument("--backup", help="pre-purge target export (restore source on failure)")
     a = ap.parse_args()
     g = a.graph
@@ -148,7 +164,7 @@ def main():
         sys.exit(f"[pull:{g}] REFUSING to purge: the CLI container cannot reach the target at "
                  f"{load_url!r} — the load would fail and leave the graph empty. "
                  f"Pass --target-load-url with a container-reachable URL "
-                 f"(e.g. http://omnigraph-server:8080).\n{err.strip()[:300]}")
+                 f"(e.g. http://omnigraph-local:8080).\n{err.strip()[:300]}")
 
     # Purge, then load into the (near-)empty graph — the only reliable write path on v0.8.1.
     purge(a.target_url, a.target_token, g, tgt)

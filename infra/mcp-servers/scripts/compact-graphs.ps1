@@ -152,18 +152,29 @@ function Get-DirMB($path) {
 }
 
 # --- resolve the live stack rather than assuming it -------------------------
-$net = docker inspect omnigraph-server --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}'
-if (-not $net) { throw "omnigraph-server not found; is the stack up?" }
+# The names of the local stack live in one place (..\local-stack.env, read by local-stack.ps1);
+# the server is looked up under its current name, then the legacy one.
+. (Join-Path $PSScriptRoot '..\omnigraph-setup\local-stack.ps1')
+$srv = Get-LocalStackSetting 'LOCAL_SERVER_CONTAINER'
+$legacySrv = Get-LocalStackSetting 'LOCAL_SERVER_LEGACY_CONTAINER'
+$net = $null
+foreach ($cand in @($srv, $legacySrv)) {
+  $got = docker inspect $cand --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}' 2>$null
+  if ($got) { $net = $got; $srv = $cand; break }
+}
+if (-not $net) { throw "$srv not found (nor $legacySrv); is the stack up?" }
 
-$cluster = (docker inspect omnigraph-server --format '{{range .Config.Env}}{{println .}}{{end}}' |
+$cluster = (docker inspect $srv --format '{{range .Config.Env}}{{println .}}{{end}}' |
             Select-String '^OMNIGRAPH_CLUSTER=').ToString().Split('=', 2)[1].Trim()
 
-$dataRoot = docker inspect omnigraph-minio --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}'
+$minio = Get-LocalStackSetting 'LOCAL_MINIO_CONTAINER'
+if (-not (docker inspect $minio --format '{{.Name}}' 2>$null)) { $minio = Get-LocalStackSetting 'LOCAL_MINIO_LEGACY_CONTAINER' }
+$dataRoot = docker inspect $minio --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}'
 $graphsDir = Join-Path $dataRoot 'omnigraph\cluster\graphs'
 
 # S3 credentials/endpoint: copy exactly what the server uses.
 $envFile = Join-Path ([System.IO.Path]::GetTempPath()) "og-compact-$PID.env"
-docker inspect omnigraph-server --format '{{range .Config.Env}}{{println .}}{{end}}' |
+docker inspect $srv --format '{{range .Config.Env}}{{println .}}{{end}}' |
   Select-String '^(AWS_|OMNIGRAPH_CLUSTER)' |
   ForEach-Object { $_.ToString() } |
   Set-Content -Path $envFile -Encoding ascii
@@ -184,9 +195,9 @@ foreach ($g in $Graphs) { $before[$g] = Get-DirMB (Join-Path $graphsDir "$g.omni
 try {
   if (-not $DryRun) {
     # MinIO stays up: cleanup talks S3 to it. Only the server pins dataset handles.
-    Write-Host "stopping omnigraph-server, omnigraph-viewer ..."
-    docker stop omnigraph-server omnigraph-viewer | Out-Null
-    $Stopped = @('omnigraph-minio', 'omnigraph-server', 'omnigraph-viewer')
+    Write-Host "stopping $srv ..."
+    docker stop $srv | Out-Null
+    $Stopped = @($minio, $srv)
   }
 
   foreach ($g in $Graphs) {
@@ -205,7 +216,7 @@ finally {
   Remove-Item $envFile -Force -ErrorAction SilentlyContinue
   if ($Stopped) {
     Write-Host "`nrestarting stack ..."
-    docker start omnigraph-server omnigraph-viewer | Out-Null
+    docker start $srv | Out-Null
   }
 }
 

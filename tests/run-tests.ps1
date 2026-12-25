@@ -10663,7 +10663,7 @@ Test-Case 'compact-graphs.ps1 D-825: a valid -Go + -GoSha clears the gate and ec
     Assert-True ($r.Out -notmatch 'refusing to compact the live') "a valid GO was refused: $($r.Out)"
     Assert-True (Test-GateStubRecord $r.Calls 'docker') `
         "the cleared run reached no stand-in docker: [$(($r.Calls) -replace "`r", ' / ')]"
-    Assert-True ($r.Out -match 'omnigraph-server not found') "the stand-in did not stop the run: $($r.Out)"
+    Assert-True ($r.Out -match 'not found \(nor ') "the stand-in did not stop the run: $($r.Out)"
 }
 
 Test-Case 'compact-graphs.ps1 D-1038: no OMNIGRAPH_IMAGE aborts on the 0.13 default before the gate' {

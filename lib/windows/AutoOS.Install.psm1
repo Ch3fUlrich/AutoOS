@@ -1339,7 +1339,7 @@ function Set-AutoOSOmnigraphEnv {
         up). The token is also set as the OMNIGRAPH_TOKEN *user* variable - one
         named variable, read first and written only when it differs - so every
         newly started process sees it. The value comes from $env:OMNIGRAPH_TOKEN,
-        else from a local omnigraph-server container, else whatever the file
+        else from the local omnigraph server container (current or legacy name), else whatever the file
         already had. Never invented, never printed.
     #>
     param(
@@ -1355,9 +1355,22 @@ function Set-AutoOSOmnigraphEnv {
     $token = $env:OMNIGRAPH_TOKEN
     if (-not $token -and (Get-Command docker -ErrorAction SilentlyContinue)) {
         try {
-            $lines = & docker inspect omnigraph-server --format '{{range .Config.Env}}{{println .}}{{end}}' 2>$null
-            foreach ($l in @($lines)) {
-                if ("$l" -like 'OMNIGRAPH_SERVER_BEARER_TOKEN=*') { $token = "$l".Substring(30); break }
+            # Container names come from infra\mcp-servers\local-stack.env (current name first,
+            # then the legacy one); the defaults are the same two names.
+            $names = @()
+            $namesFile = Join-Path $script:RepoRoot 'infra\mcp-servers\local-stack.env'
+            if (Test-Path -LiteralPath $namesFile) {
+                foreach ($nl in [IO.File]::ReadAllLines($namesFile)) {
+                    if ($nl -match '^LOCAL_SERVER(_LEGACY)?_CONTAINER=([^#\s]*)') { $names += $Matches[2] }
+                }
+            }
+            if (-not $names) { $names = @('omnigraph-local', 'omnigraph-server') }
+            foreach ($cn in $names) {
+                $lines = & docker inspect $cn --format '{{range .Config.Env}}{{println .}}{{end}}' 2>$null
+                foreach ($l in @($lines)) {
+                    if ("$l" -like 'OMNIGRAPH_SERVER_BEARER_TOKEN=*') { $token = "$l".Substring(30); break }
+                }
+                if ($token) { break }
             }
         } catch { $token = $null }
     }

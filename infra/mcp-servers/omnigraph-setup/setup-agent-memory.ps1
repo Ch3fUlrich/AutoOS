@@ -42,6 +42,7 @@ try { [Console]::OutputEncoding = $utf8NoBom } catch { }
 
 $here    = Split-Path -Parent $MyInvocation.MyCommand.Path
 $mcpRoot = Split-Path -Parent $here                       # infra/mcp-servers
+. (Join-Path $here 'local-stack.ps1')                     # the local stack's names (one place: ..\local-stack.env)
 $repo    = Split-Path -Parent (Split-Path -Parent $mcpRoot)  # the AutoOS checkout root
 $shared  = Join-Path $mcpRoot '.env.shared'
 if (-not $CodeRoot) { $CodeRoot = Split-Path -Parent $repo }
@@ -70,19 +71,15 @@ if (-not $token -or $token -match '^(generate-with-|change-me)') {
 Ok "token found in .env.shared ($($token.Length) chars) — never printed"
 
 # --- 2. the network, from the RUNNING container ----------------------------------------
+$ls = Get-LocalStack
 $net = $null
-if (Get-Command docker -ErrorAction SilentlyContinue) {
-  $net = (& docker inspect omnigraph-server `
-           --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{println}}{{end}}' 2>$null |
-          Where-Object { $_.Trim() } | Select-Object -First 1)
-  if ($net) { $net = $net.Trim() }
-}
+if ($ls.Found) { $net = $ls.Net }
 if ($net) {
-  Ok "docker network detected: $net"
+  Ok "docker network detected: $net (server container $($ls.Name))"
 } else {
   $script:problems++
   Warn @"
-omnigraph-server is not running, so the network cannot be detected and the bridge has
+the local Omnigraph server container is not running (looked for $($ls.Name) and the older name), so the network cannot be detected and the bridge has
      nothing to talk to. Start the stack, then re-run:
        cd $mcpRoot
        docker compose --env-file .env.shared --env-file .env.client -f docker-compose.client.yml --profile offline up -d
@@ -257,7 +254,7 @@ if ($haveImage -and $net -and -not $Check) {
     $init = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"p","version":"1"}}}'
     $call = '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"snapshot","arguments":{}}}'
     $out = ($init + "`n" + $call) | & docker run -i --rm --network $net `
-             -e OMNIGRAPH_BASE_URL=http://omnigraph-server:8080 `
+             -e "OMNIGRAPH_BASE_URL=$($ls.Url)" `
              -e "OMNIGRAPH_GRAPH_ID=$g" -e "OMNIGRAPH_TOKEN=$token" $IMAGE 2>$null
     $rows = $null
     foreach ($ln in @($out)) {
