@@ -1366,10 +1366,15 @@ function Set-AutoOSOmnigraphEnv {
             }
             if (-not $names) { $names = @('omnigraph-local', 'omnigraph-server') }
             foreach ($cn in $names) {
-                $lines = & docker inspect $cn --format '{{range .Config.Env}}{{println .}}{{end}}' 2>$null
-                foreach ($l in @($lines)) {
-                    if ("$l" -like 'OMNIGRAPH_SERVER_BEARER_TOKEN=*') { $token = "$l".Substring(30); break }
-                }
+                # One guard per candidate: a missing container (stderr, a terminating error
+                # on 5.1 under Stop) must not throw away a token an earlier one gave.
+                $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+                try {
+                    $lines = & docker inspect $cn --format '{{range .Config.Env}}{{println .}}{{end}}' 2>$null
+                    foreach ($l in @($lines)) {
+                        if ("$l" -like 'OMNIGRAPH_SERVER_BEARER_TOKEN=*') { $token = "$l".Substring(30); break }
+                    }
+                } catch { } finally { $ErrorActionPreference = $prevEap }
                 if ($token) { break }
             }
         } catch { $token = $null }

@@ -7,11 +7,15 @@
 #   $ls = Get-LocalStack          # .Name .Net .Found .Port .Url
 # .Url is the API URL a CONTAINER on that network uses (the container name, never localhost).
 
+# The folder of THIS file, taken once when it is dot-sourced: $PSScriptRoot inside a function
+# is read at call time and must not decide where local-stack.env is looked for.
+$script:LocalStackDir = $PSScriptRoot
+
 function Get-LocalStackSetting {
   param([string]$Key)
   $cur = [Environment]::GetEnvironmentVariable($Key)
   if ($cur) { return $cur }
-  $file = Join-Path (Split-Path -Parent $PSScriptRoot) 'local-stack.env'
+  $file = Join-Path (Split-Path -Parent $script:LocalStackDir) 'local-stack.env'
   if (-not (Test-Path -LiteralPath $file)) { return '' }
   $val = ''
   foreach ($line in [System.IO.File]::ReadAllLines($file)) {
@@ -31,7 +35,11 @@ function Get-LocalStack {
     foreach ($n in @($cont, $legacy)) {
       if (-not $n) { continue }
       $got = $null
+      # 'Continue' per candidate: 5.1 turns a native command's stderr into a terminating
+      # error under Stop, which would end the lookup before the legacy name is tried.
+      $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
       try { $got = (& docker inspect $n --format $fmt 2>$null | Where-Object { $_ } | Select-Object -First 1) } catch { $got = $null }
+      finally { $ErrorActionPreference = $prevEap }
       if ($got) { $name = $n; $net = "$got".Trim(); $found = $true; break }
     }
   }

@@ -10666,6 +10666,52 @@ Test-Case 'compact-graphs.ps1 D-825: a valid -Go + -GoSha clears the gate and ec
     Assert-True ($r.Out -match 'not found \(nor ') "the stand-in did not stop the run: $($r.Out)"
 }
 
+Test-Case 'local-stack.ps1: Get-LocalStack finds the legacy container from another folder when the first name fails on stderr' {
+    # The local stack's names live in infra/mcp-servers/local-stack.env. Under 5.1 a native
+    # command's stderr is a terminating error when $ErrorActionPreference is Stop, which
+    # would end the lookup at the first name; the stand-in docker below writes to stderr and
+    # fails for omnigraph-local, answers for omnigraph-server, and nothing real is reached.
+    $dir = Join-Path ([IO.Path]::GetTempPath()) ('lstack_' + [Guid]::NewGuid().ToString('N'))
+    $bin = Join-Path $dir 'bin'
+    $elsewhere = Join-Path $dir 'elsewhere'
+    $null = New-Item -ItemType Directory -Path $bin, $elsewhere
+    $isWin = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+    if ($isWin) {
+        $body = "@echo off`r`nif ""%2""==""omnigraph-local"" (echo boom 1>&2 & exit /b 1)`r`nif ""%2""==""omnigraph-server"" (echo legacy-net& exit /b 0)`r`nexit /b 1`r`n"
+        [IO.File]::WriteAllText((Join-Path $bin 'docker.cmd'), $body)
+    } else {
+        $body = "#!/bin/sh`nif [ ""`$2"" = omnigraph-local ]; then echo boom >&2; exit 1; fi`nif [ ""`$2"" = omnigraph-server ]; then echo legacy-net; exit 0; fi`nexit 1`n"
+        $path = Join-Path $bin 'docker'
+        [IO.File]::WriteAllText($path, $body)
+        $pe = $ErrorActionPreference; $ErrorActionPreference = 'Continue'; & chmod '+x' $path 2>$null; $ErrorActionPreference = $pe
+    }
+    $savedPath = [Environment]::GetEnvironmentVariable('PATH')
+    $savedEap = $ErrorActionPreference
+    $savedNames = @{}
+    foreach ($k in 'LOCAL_SERVER_CONTAINER', 'LOCAL_SERVER_LEGACY_CONTAINER', 'LOCAL_SERVER_PORT', 'LOCAL_NET_DEFAULT') {
+        $savedNames[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $null)
+    }
+    Push-Location $elsewhere
+    try {
+        [Environment]::SetEnvironmentVariable('PATH', $bin + [IO.Path]::PathSeparator + $savedPath)
+        $ErrorActionPreference = 'Stop'
+        . (Join-Path $Root 'infra/mcp-servers/omnigraph-setup/local-stack.ps1')
+        $ls = Get-LocalStack
+        Assert-True $ls.Found 'the legacy container was not found after the first name failed on stderr'
+        Assert-Equal $ls.Name 'omnigraph-server' 'the lookup did not fall through to the legacy name'
+        Assert-Equal $ls.Net 'legacy-net' 'the network is not the one docker reported'
+        Assert-Equal $ls.Url 'http://omnigraph-server:8080' 'the container URL is not built from the found name'
+        # The names file is read from the folder of local-stack.ps1, not from where the caller stands.
+        Assert-Equal (Get-LocalStackSetting 'LOCAL_NET_DEFAULT') 'mcp-client_client-net' 'local-stack.env was not read from another folder'
+    } finally {
+        $ErrorActionPreference = $savedEap
+        Pop-Location
+        [Environment]::SetEnvironmentVariable('PATH', $savedPath)
+        foreach ($k in $savedNames.Keys) { [Environment]::SetEnvironmentVariable($k, $savedNames[$k]) }
+        Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+    }
+}
+
 Test-Case 'compact-graphs.ps1 D-1038: no OMNIGRAPH_IMAGE aborts on the 0.13 default before the gate' {
     # The guard every case above now has to satisfy, asserted at suite level: with no
     # image named, the run fails closed on the 0.13 default — and it does so ahead of

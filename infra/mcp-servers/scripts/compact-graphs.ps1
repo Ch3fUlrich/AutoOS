@@ -159,7 +159,12 @@ $srv = Get-LocalStackSetting 'LOCAL_SERVER_CONTAINER'
 $legacySrv = Get-LocalStackSetting 'LOCAL_SERVER_LEGACY_CONTAINER'
 $net = $null
 foreach ($cand in @($srv, $legacySrv)) {
-  $got = docker inspect $cand --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}' 2>$null
+  # 'Continue' per candidate: 5.1 turns a native command's stderr into a terminating error
+  # under Stop (see invoke-go-gate.ps1), which would end the run before the legacy name is tried.
+  $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try { $got = docker inspect $cand --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}' 2>$null }
+  catch { $got = $null }
+  finally { $ErrorActionPreference = $prevEap }
   if ($got) { $net = $got; $srv = $cand; break }
 }
 if (-not $net) { throw "$srv not found (nor $legacySrv); is the stack up?" }
@@ -168,7 +173,9 @@ $cluster = (docker inspect $srv --format '{{range .Config.Env}}{{println .}}{{en
             Select-String '^OMNIGRAPH_CLUSTER=').ToString().Split('=', 2)[1].Trim()
 
 $minio = Get-LocalStackSetting 'LOCAL_MINIO_CONTAINER'
-if (-not (docker inspect $minio --format '{{.Name}}' 2>$null)) { $minio = Get-LocalStackSetting 'LOCAL_MINIO_LEGACY_CONTAINER' }
+$prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+try { $minioName = docker inspect $minio --format '{{.Name}}' 2>$null } catch { $minioName = $null } finally { $ErrorActionPreference = $prevEap }
+if (-not $minioName) { $minio = Get-LocalStackSetting 'LOCAL_MINIO_LEGACY_CONTAINER' }
 $dataRoot = docker inspect $minio --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}'
 $graphsDir = Join-Path $dataRoot 'omnigraph\cluster\graphs'
 

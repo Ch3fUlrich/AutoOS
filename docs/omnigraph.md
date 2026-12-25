@@ -117,7 +117,7 @@ Never from a tracked file. The installers keep **one** per-user copy:
   read by a line in `~/.bashrc`/`~/.zshrc` when `OMNIGRAPH_TOKEN` is not
   already set (marker `AutoOS:omnigraph-env-v3`; the versioned tail is what lets
   an older line be recognised and replaced). The value comes from
-  `$OMNIGRAPH_TOKEN`, else from the local `omnigraph-server` container's
+  `$OMNIGRAPH_TOKEN`, else from the local `omnigraph-local` container's (or the older `omnigraph-server`)
   `OMNIGRAPH_SERVER_BEARER_TOKEN`, else stays what the file had.
 - **Windows:** `%USERPROFILE%\.autoos-omnigraph.env` plus the
   `OMNIGRAPH_TOKEN` *user* environment variable (one named variable, read
