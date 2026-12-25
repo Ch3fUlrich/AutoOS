@@ -14,6 +14,8 @@
 #   ./client-setup.sh --mode offline --url https://omnigraph.example.org --token $TOK
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=local-stack.sh
+. "$here/local-stack.sh"      # LS_*: the local stack's names (one place: ../local-stack.env)
 mode="online"; URL=""; TOKEN=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -49,7 +51,7 @@ Keep the bearer OUT of a tracked file — reference the env var:
   "omnigraph": {
     "command": "docker",
     "args": ["run", "-i", "--rm",
-             "--network", "\${OMNIGRAPH_NET:-mcp-server_mcp-net}",
+             "--network", "\${OMNIGRAPH_NET:-$LS_NET_DEFAULT}",
              "-e", "OMNIGRAPH_BASE_URL=$1",
              "-e", "OMNIGRAPH_GRAPH_ID=<repo-folder-name>",
              "-e", "OMNIGRAPH_TOKEN=\${OMNIGRAPH_TOKEN}",
@@ -78,7 +80,10 @@ case "$mode" in
     echo "   docker compose --env-file .env.shared --env-file .env.client -f docker-compose.client.yml --profile offline up -d"
     echo
     echo "2) Point the agent's omnigraph MCP at the LOCAL server:"
-    register_mcp "http://localhost:8080" "\$(grep '^OMNIGRAPH_TOKEN=' $here/../.env.shared | cut -d= -f2-)"
+    # The bridge runs in a container on the stack's network: it reaches the server by its
+    # container name, never localhost (inside the container localhost is the container).
+    local_stack_detect
+    register_mcp "$(local_stack_url)" "\$(grep '^OMNIGRAPH_TOKEN=' $here/../.env.shared | cut -d= -f2-)"
     echo
     echo "3) Sync config:"
     # NEVER clobber an existing .env — it holds live tokens. Write a .env.example
@@ -97,10 +102,10 @@ case "$mode" in
 CENTRAL_URL=$URL
 CENTRAL_TOKEN=$TOKEN
 # Local API as seen from THIS HOST:
-LOCAL_URL=http://127.0.0.1:8080
-# Local API as seen from INSIDE the CLI container (compose service name).
+LOCAL_URL=http://127.0.0.1:$LS_PORT
+# Local API as seen from INSIDE the CLI container (the server container's name).
 # 127.0.0.1 there is the container itself — the load would fail with 'Connection refused'.
-LOCAL_URL_CONTAINER=http://omnigraph-server:8080
+LOCAL_URL_CONTAINER=$(local_stack_url)
 LOCAL_TOKEN=<your LOCAL server's OMNIGRAPH_TOKEN — see ../.env.shared>
 # Leave GRAPHS unset to sync every graph central exposes (per-project isolation).
 # GRAPHS=agent-skills,sibling-analysis-repo

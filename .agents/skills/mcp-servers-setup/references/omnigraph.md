@@ -50,9 +50,9 @@ actor `default` in group `operators`; `project-graphs.policy.yaml` grants it the
 graphs and `memory.policy.yaml` grants it `memory`. A holder therefore sees exactly the
 graphs that belong to them — today that is all of them, because there is one user. **Treat
 it as all-or-nothing: never hand this token to anyone whose data is not already in these
-graphs.** Per-user scoping is written but switched off — `cluster/users.policy.yaml.example`
-plus the commented `users-access` bundle in `cluster.yaml`. Turning it on needs one bearer
-token per user and a `scripts/apply-cluster.sh` run; until then there is no way to give
+graphs.** Per-user scoping is written but switched off (the server side holds the policy
+template). Turning it on needs one bearer
+token per user and a cluster apply on the server; until then there is no way to give
 someone a token that reveals only *part* of the roster.
 
 > An unset `OMNIGRAPH_TOKEN` does **not** surface as "denied" through the MCP bridge — it

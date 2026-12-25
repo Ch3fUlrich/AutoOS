@@ -13,9 +13,9 @@ repo's `Project` node; a node with no `Project` edge renders as "global", which 
 for project-specific info. See [SKILL.md](../SKILL.md) for the recall/persist protocol and
 [operations.md](operations.md) for the operational rules.
 
-> **This file must mirror `infra/mcp-servers/cluster/memory.pg`.** That file is the
+> **This file must mirror the server's `memory.pg`.** That file is the
 > declaration the server actually enforces; this is its human-readable companion. A
-> declaration is not live until `scripts/apply-cluster.sh` runs — verify with `schema_get`
+> declaration is not live until the cluster apply runs — verify with `schema_get`
 > against the server, not by reading either file.
 
 ## Node types

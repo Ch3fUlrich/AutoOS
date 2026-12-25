@@ -18,25 +18,20 @@ protocol see [structured-memory skill](../../.agents/skills/structured-memory/SK
 
 ## Quick Start
 
-There are **two composes** with **connected env files**: a `server` (the always-on
-memory backend) and a `client` (a developer machine's MCP tools). `.env.shared`
-carries the values that link them (`OMNIGRAPH_TOKEN`, `S3_BUCKET`).
+This directory is the **client** side: a developer machine's MCP tools and its link to
+the central Omnigraph memory server. The server side (compose stack, cluster declaration,
+store maintenance tools, viewer image) is kept in the owner's private infrastructure
+repository. `.env.shared` carries the values that link both halves (`OMNIGRAPH_TOKEN`,
+`S3_BUCKET`).
 
 ```bash
 cd ${AGENT_SKILLS_ROOT}/infra/mcp-servers
 cp .env.shared.example .env.shared    # OMNIGRAPH_TOKEN + S3_BUCKET (both roles)
-cp .env.server.example .env.server    # MinIO creds, embeddings
 cp .env.client.example .env.client    # CODE_ROOT, OMNIGRAPH_URL
-cp cluster/cluster.yaml.example cluster/cluster.yaml   # graph + policy declaration
+cp cluster/cluster.yaml.example cluster/cluster.yaml   # offline profile only: local graph declaration
 mkdir -p ~/.config/autoos && cp -n site.env.example ~/.config/autoos/site.env  # your hosts
 
-# SERVER — omnigraph-server + minio + minio-init + omnigraph-init + viewer
-docker compose --env-file .env.shared --env-file .env.server \
-  --env-file ~/.config/autoos/site.env \
-  -f docker-compose.server.yml up -d
-curl -fsS http://localhost:8080/healthz
-
-# CLIENT — serena (SSE code-nav). Build the stdio graphify image:
+# serena (SSE code-nav). Build the stdio graphify image:
 docker compose --env-file .env.shared --env-file .env.client \
   -f docker-compose.client.yml up -d
 docker compose --env-file .env.shared --env-file .env.client \
@@ -55,8 +50,7 @@ Private hosts, IPs and site paths are never in this tree: tracked files carry pl
 Your real values live in the user-scope `~/.config/autoos/site.env`, copied from
 [`site.env.example`](site.env.example), which lists every variable. Lookup order, first hit
 wins: **the environment**, then **`~/.config/autoos/site.env`**, then **the compose/script
-defaults**. Compose receives the file through the extra `--env-file ~/.config/autoos/site.env`
-shown above; `docker-compose.server.yml` refuses to render without `OLLAMA_HOST_NAME`.
+defaults**.
 
 Then wire up the two halves of memory — **they are different things and both scripts are
 idempotent, so run them on any new machine and after any stack change**:
@@ -79,10 +73,7 @@ removes any user-scope `omnigraph` in `~/.claude.json` that would silently point
 at the wrong graph, audits each repo's `.mcp.json`, and verifies by driving the real bridge.
 `--check`/`-Check` diagnoses without changing anything and exits non-zero on any problem.
 
-See the **[local runbook](docs/OMNIGRAPH-LOCAL-RUNBOOK.md)** (verified setup +
-every fix: MCP env vars, `pnpm dlx`, embeddings, compose gotchas),
-[`servers/omnigraph/README.md`](servers/omnigraph/README.md),
-[`omnigraph-setup/`](omnigraph-setup/) (client/server + offline sync),
+See [`omnigraph-setup/`](omnigraph-setup/) (client setup + offline sync),
 [`omnigraph-setup/SYNC-MANUAL.md`](omnigraph-setup/SYNC-MANUAL.md) (the operator manual) and
 [docs/INSTALL-GUIDE.md](docs/INSTALL-GUIDE.md).
 
@@ -98,14 +89,13 @@ every fix: MCP env vars, `pnpm dlx`, embeddings, compose gotchas),
 | [Context7](https://context7.com/) | stdio (`npx`) | Advanced contextual retrieval and analysis for agents | Default |
 | Sentry | stdio (`npx` / Docker) | Runtime error debugging and early error detection ([Setup Guide](docs/OBSERVABILITY-MCP-SETUP.md)) | Default (Observability) |
 | Datadog | stdio (`npx` / Docker) | Cross-service context for distributed setups ([Setup Guide](docs/OBSERVABILITY-MCP-SETUP.md)) | Conditional (Observability) |
-| [Omnigraph viewer](servers/omnigraph-viewer/) | HTTP `:8090` | Read-only web UI for the memory graph (tabs, interactive graph, table, search) | Default |
 
 > **Note on Observability MCPs**: Sentry and Datadog require specific token scoping and security configurations. See the **[Observability MCP Setup Guide](docs/OBSERVABILITY-MCP-SETUP.md)** before enabling them.
 
 **Vector search** uses a local **Ollama `nomic-embed-text`** embedder (768-dim,
 no cloud key), configured in [`cluster/cluster.yaml.example`](cluster/cluster.yaml.example)
-(copy it to `cluster/cluster.yaml`, which is gitignored — graph names are repo names,
-and this repo is public); the
+(the offline profile's local graph declaration; copy it to `cluster/cluster.yaml`, which is
+gitignored — graph names are repo names, and this repo is public); the
 `search_decisions($q)` stored query runs `nearest()` over Decision embeddings.
 
 **Clients & offline sync** — online clients point their MCP at the server on
@@ -113,46 +103,25 @@ and this repo is public); the
 via a `device/<host>` branch. See [`omnigraph-setup/`](omnigraph-setup/) (`client-setup.sh`,
 `omnigraph-sync.sh`).
 
-**Deployed instance (this homelab).** Runs on `coding.example.internal` from the single-source
-`<site-repo>/mcp-servers/docker-compose.yml`, exposed via OPNsense/Caddy:
-`omnigraph.example.org` (API, bearer), `omnigraph-ui.example.org` (viewer,
-Authelia), `omnigraph-minio.example.org` (MinIO console, Authelia). See
-[`../../docs/architecture.md`](../../docs/architecture.md).
-
 ## Central vs local: the scripts auto-detect the stack
 
-Two deployments exist and their docker wiring differs. **Local** = this repo's
-`docker-compose.server.yml` (compose project `mcp-server` → network `mcp-server_mcp-net`).
-**Central** (`coding.example.internal`) boots from `<site-repo>/mcp-servers/docker-compose.yml`
-(compose project `mcp-servers` → network `mcp-servers_default`, Dockhand-managed).
+Two deployments exist and their docker wiring differs. **Local** = this directory's
+`docker-compose.client.yml` with `--profile offline` (compose project `mcp-client`).
+**Central** is the server kept in the owner's private infrastructure repository.
 
-The helper scripts no longer assume either. They ask docker what is actually running
-(`scripts/_omni_env.py`, and the same `docker inspect` inline in `apply-cluster.sh`):
+The client scripts do not assume either. They ask docker what is actually running
+(`scripts/_omni_env.py`):
 
 | Concern | How it is resolved | Explicit override |
 |---|---|---|
-| Docker network | `docker inspect omnigraph-server` → the network it is attached to; falls back to `mcp-server_mcp-net` when the stack is not on this host | `OMNI_NET=…` · `--network …` (dedup) · `--net …` (split) |
-| MinIO store (dedup reset only) | `docker inspect omnigraph-minio` → the mount backing `/data`, **and its type**: a bind mount is cleared with `rm -rf` in a container, a named volume with `docker volume rm` | `--minio-path <dir>` or `--minio-volume <name>` |
+| Docker network | `docker inspect` of the local server container (`omnigraph-local`, then the older `omnigraph-server`; names in [`local-stack.env`](local-stack.env)) → the network it is attached to; falls back to `mcp-client_client-net` when the stack is not on this host | `OMNI_NET=…` |
 | S3 endpoint | `http://omnigraph-minio:9000` — identical on both | `OMNI_S3=…` |
-| Token | `$OMNIGRAPH_TOKEN`, else `--token-file` (defaults to central's `.env`), else this repo's `.env.shared` | `export OMNIGRAPH_TOKEN=…` |
-| Boot compose | manage central via **its own** compose; this repo's `docker-compose.server.yml` is the local/dev variant (viewer `127.0.0.1:8090` vs central's `0.0.0.0:8090` for Caddy) | `--compose-file …` (dedup) |
-
-`add-project-graph.sh` only rewrites `cluster.yaml`, so it has no host-specific default.
-
-**Both stacks put MinIO on a bind mount** — local at `./data/minio`, central at
-`$APPS_ROOT/omnigraph/minio` (e.g. `~/apps/omnigraph/minio`). A named volume is therefore
-the *unusual* case. This matters because `docker volume rm` against a bind mount is a
-**silent no-op**: dedup would restart on a store it never wiped. Detection picks the right
-mechanism; if you force `--minio-volume` at a volume that does not exist, dedup now aborts
-rather than treating "absent" as "removed".
-
-**Variable-name trap:** `OMNIGRAPH_GRAPH_ID` pins the graph for the **MCP bridge**;
-`OMNIGRAPH_GRAPH` is the **viewer** app's variable. They are different — don't swap them.
+| Token | `$OMNIGRAPH_TOKEN`, else this repo's `.env.shared` | `export OMNIGRAPH_TOKEN=…` |
 
 Check what a host resolves to before running anything destructive:
 
 ```bash
-python3 scripts/_omni_env.py     # -> network=… bind=…/volume=…
+python3 scripts/_omni_env.py     # -> network=… minio=…
 ```
 
 Detection reads the **live** stack, which is the point: a declaration is not reality
@@ -294,26 +263,15 @@ your coding agent Agent
               └── ... 14 skills total
 ```
 
-### Docker Stack
-
-```
-docker compose ps
-NAME                STATUS                    PORTS
-omnigraph-minio     running (healthy)         127.0.0.1:9000→9000, 127.0.0.1:9001→9001
-omnigraph-server    running (healthy)         127.0.0.1:8080→8080
-omnigraph-viewer    running (healthy)         127.0.0.1:8090→8090
-```
-
 ## MCP Endpoints
 
 | Server | Access URL / Method |
 |--------|--------------------|
 | **Serena** | `uvx` stdio — no web UI |
 | **Playwright** | `npx` stdio — headed browser, no API key needed ([docs](https://playwright.dev/docs/getting-started-mcp)) |
-| **Omnigraph API** | [http://localhost:8080](http://localhost:8080) (bearer), `/healthz` (open) |
-| **Omnigraph viewer** | [http://localhost:8090](http://localhost:8090) (read-only web UI) |
+| **Omnigraph API** | the central server (bearer), `/healthz` (open); `http://localhost:8080` with the offline profile |
 | **Superpowers** | `node` stdio — no web UI |
-| **MinIO console** | `http://localhost:9001` (credentials in `.env.server`) |
+| **MinIO console** | `http://localhost:9001` with the offline profile (credentials in `.env.client`) |
 
 ## Playwright — Browser Automation for DeepSeek
 
@@ -352,18 +310,15 @@ mcp-servers/
 │   ├── serena-project.yml               # Per-repo template for Serena
 │   └── serena-context-no-memory.yml     # Serena context for the shared SSE server (no memory tools)
 │
-├── cluster/                             # Declared Omnigraph cluster (see servers/omnigraph/)
-│   ├── cluster.yaml                     # Graphs + embedding provider
+├── cluster/                             # Local (offline profile) Omnigraph cluster declaration
+│   ├── cluster.yaml.example             # Graphs + embedding provider (copy to cluster.yaml)
 │   ├── memory.pg                        # Structured-memory schema
-│   └── seed/                            # NDJSON seeds, one file per graph
+│   ├── *.policy.yaml, queries/          # Access policies and stored queries
+│   └── apply-fresh-013.sh, start-server-013.sh   # Boot wrappers the offline profile runs
 │
 ├── scripts/                             # Platform scripts
 │   ├── _omni_env.py                     # Resolve the LIVE stack (network, MinIO store)
 │   ├── _go_gate.py                      # Fleet rule D-825 GO gate shared by the live-store tools
-│   ├── add-project-graph.sh             # Declare a new per-repo graph in cluster.yaml
-│   ├── apply-cluster.sh                 # Converge the declaration into the server            (D-825 gated)
-│   ├── split-project-graph.py           # Split a repo out of a shared graph / refresh a seed (D-825 gated on --apply/--prune-source)
-│   ├── dedup-graph.py                   # Remove duplicate edges (node-delete + merge-load)   (D-825 gated)
 │   ├── populate-embeddings.py           # Compute Decision vectors via local Ollama, overwrite-load (D-825 gated on the overwrite)
 │   ├── patch-graphify-ollama-bugs.py    # Patch graphify's malformed-response crashes
 │   ├── windows/                         # PowerShell scripts for Windows
@@ -374,9 +329,7 @@ mcp-servers/
 │       └── init-serena-projects.sh, init-graphify-projects.sh
 │
 ├── servers/                             # MCP server source packages
-│   ├── omnigraph/                       # Docs for the upstream server + MCP bridge wiring
 │   ├── omnigraph-mcp/                   # Container build of the stdio bridge (hosts without Node)
-│   ├── omnigraph-viewer/                # Read-only web UI (:8090)
 │   ├── graphify-mcp/                    # Container build of the graphify stdio server
 │   └── superpowers/                     # Node.js MCP server for coding workflows
 │       ├── build/index.js               # Compiled server binary
@@ -384,7 +337,7 @@ mcp-servers/
 │       ├── package.json
 │       └── node_modules/
 │
-├── omnigraph-setup/                     # Server/client setup + offline sync
+├── omnigraph-setup/                     # Client setup + offline sync
 │   ├── setup-agent-memory.ps1/.sh       # THE MCP BRIDGE: image, env vars, user-scope
 │   │                                    #   override, per-repo .mcp.json audit. --check to diagnose
 │   ├── setup-sync.ps1/.sh               # THE TIMER: writes .env, dry-runs, then schedules (5 min)
@@ -397,18 +350,15 @@ mcp-servers/
 │   └── backups/                         # Every run snapshots local first (untracked)
 │
 ├── docs/                                # Documentation files
-│   ├── OMNIGRAPH-LOCAL-RUNBOOK.md       # Verified local setup + every fix
 │   ├── TROUBLESHOOTING.md               # Known issues and fixes
 │   ├── INSTALL-GUIDE.md                 # Manual step-by-step setup
 │   └── OBSERVABILITY-MCP-SETUP.md       # Sentry / Datadog
 │
-├── data/                                # Persistent runtime data (auto-created)
-│   └── minio/                           # MinIO object store (bind mount — survives `down -v`)
+├── local-stack.env                      # Names of the local (offline-profile) stack: container, network — the one place
 │
-├── docker-compose.server.yml            # Memory backend (omnigraph-server + minio + viewer)
 ├── docker-compose.client.yml            # Developer-machine tools (serena, graphify image)
-├── .env.shared / .env.server / .env.client          # Secrets (OMNIGRAPH_TOKEN, MinIO creds, …)
-├── .env.shared.example / .env.server.example / .env.client.example   # Templates (safe to commit)
+├── .env.shared / .env.client                    # Secrets (OMNIGRAPH_TOKEN, MinIO creds, …)
+├── .env.shared.example / .env.client.example   # Templates (safe to commit)
 └── README.md                            # This file
 ```
 

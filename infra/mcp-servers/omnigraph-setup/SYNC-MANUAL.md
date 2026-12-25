@@ -47,7 +47,7 @@ Exit code is the truth: **0 = synced**, non-zero = something failed and said so.
 | Value | Where it comes from |
 |---|---|
 | `LOCAL_TOKEN` | `OMNIGRAPH_TOKEN` in `infra/mcp-servers/.env.shared` — the token the local server was started with |
-| `DOCKER_NET` | `docker inspect omnigraph-server` — the **live** network, not a guess |
+| `DOCKER_NET` | `docker inspect omnigraph-local` (or the older `omnigraph-server`) — the **live** network, not a guess |
 | `LOCAL_URL` / `LOCAL_URL_CONTAINER` | the host-side and container-side views of the local server |
 | `DEVICE` | the hostname |
 | `CENTRAL_URL` / `CENTRAL_TOKEN` | **you**, once — then remembered |
@@ -115,8 +115,8 @@ with the real paths baked in.
 > `rc=0`, all 5 graphs clean and identical on both sides, zero delta on a repeat run.
 >
 > On Linux the defaults (`DOCKER_NET=host`, `LOCAL_URL_CONTAINER=$LOCAL_URL`) are right. On
-> Docker Desktop set `DOCKER_NET=mcp-server_mcp-net` and
-> `LOCAL_URL_CONTAINER=http://omnigraph-server:8080` — or just let `setup-sync` detect it.
+> Docker Desktop set `DOCKER_NET=mcp-client_client-net` and
+> `LOCAL_URL_CONTAINER=http://omnigraph-local:8080` — or just let `setup-sync` detect it.
 
 > **Both scripts are now the same logic.** `omnigraph-sync.sh` (Linux/macOS) and
 > `sync-windows.ps1` (Docker Desktop) both drive the same two Python helpers
@@ -125,8 +125,8 @@ with the real paths baked in.
 > Git Bash (`rc=0`, all 5 graphs clean and identical both sides).
 >
 > On Linux the defaults (`DOCKER_NET=host`, `LOCAL_URL_CONTAINER=$LOCAL_URL`) are right. On
-> Docker Desktop set `DOCKER_NET=mcp-server_mcp-net` and
-> `LOCAL_URL_CONTAINER=http://omnigraph-server:8080` — or just use the `.ps1`.
+> Docker Desktop set `DOCKER_NET=mcp-client_client-net` and
+> `LOCAL_URL_CONTAINER=http://omnigraph-local:8080` — or just use the `.ps1`.
 
 ---
 
@@ -138,7 +138,7 @@ with the real paths baked in.
 | `CENTRAL_TOKEN` | central's bearer — **different from the local one** |
 | `LOCAL_TOKEN` | the local server's bearer (same as `.env.shared`'s `OMNIGRAPH_TOKEN`) |
 | `LOCAL_URL` | local API **as seen from this host** (`http://127.0.0.1:8080`) |
-| `LOCAL_URL_CONTAINER` | local API **as seen from inside the CLI container** (`http://omnigraph-server:8080`) |
+| `LOCAL_URL_CONTAINER` | local API **as seen from inside the CLI container** (`http://omnigraph-local:8080`) |
 | `GRAPHS` | optional: `"a,b"` to sync a subset. Unset = every graph central exposes |
 | `GRAPH` | legacy single-graph var. Ignored unless set to something other than `memory` |
 | `DEVICE` | hostname; only used to name a leftover branch to sweep |
@@ -195,12 +195,12 @@ fine, and the agent simply has no memory.
 
 ### What `OMNIGRAPH_NET` is
 
-**It is the name of the Docker network that the `omnigraph-server` container is attached
-to** — a value from `docker network ls`, not a URL, host, port, or interface.
+**It is the Docker network the local server container (`omnigraph-local`, or `omnigraph-server`
+on older stacks; see `../local-stack.env`) is attached to** — a name from `docker network ls`, not a URL, host or port.
 
 Why it exists at all: the bridge is not a long-running service. Each agent session starts a
 throwaway container (`docker run -i --rm --network ${OMNIGRAPH_NET} … omnigraph-mcp`) that
-talks to `http://omnigraph-server:8080`. That hostname is **Docker's internal DNS alias**,
+talks to `http://omnigraph-local:8080`. That hostname is **Docker's internal DNS alias**,
 and Docker only resolves it for containers **on the same network**. Join the wrong network
 and the name does not resolve.
 
@@ -208,23 +208,23 @@ Docker composes the name as `<compose-project>_<network>`, which is why it diffe
 
 | Host | Compose project | `OMNIGRAPH_NET` |
 |---|---|---|
-| local client stack (`docker-compose.server.yml` here) | `mcp-server` | `mcp-server_mcp-net` |
+| local client stack (`docker-compose.client.yml`, profile `offline`) | `mcp-client` | `mcp-client_client-net` |
 | central (`coding.example.internal`, from the Server repo) | `mcp-servers` | `mcp-servers_default` |
 
 Never copy it from a doc — **ask docker**, because only the running container knows:
 
 ```bash
-docker inspect omnigraph-server --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}'
+docker inspect omnigraph-local --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}'
 python3 ../scripts/_omni_env.py     # same thing, plus the MinIO store and its type
 ```
 
 Proof of what a wrong value does — the name resolves only from inside the network:
 
 ```console
-$ docker run --rm --network mcp-server_mcp-net curlimages/curl -fsS http://omnigraph-server:8080/healthz
+$ docker run --rm --network mcp-client_client-net curlimages/curl -fsS http://omnigraph-local:8080/healthz
 {"status":"ok","version":"0.13.0","internal_schema_version":14}
-$ docker run --rm --network bridge curlimages/curl -fsS http://omnigraph-server:8080/healthz
-curl: (6) Could not resolve host: omnigraph-server
+$ docker run --rm --network bridge curlimages/curl -fsS http://omnigraph-local:8080/healthz
+curl: (6) Could not resolve host: omnigraph-local
 ```
 
 > **The trap on this machine.** `.mcp.json` falls back to `mcp-servers_default` when
@@ -264,13 +264,13 @@ network. `setup-sync` prints the exact lines for your machine at the end of a su
 ```powershell
 # Windows — persists for future sessions; restart the agent afterwards
 [Environment]::SetEnvironmentVariable('OMNIGRAPH_TOKEN', '<token from .env.shared>', 'User')
-[Environment]::SetEnvironmentVariable('OMNIGRAPH_NET',   'mcp-server_mcp-net', 'User')
+[Environment]::SetEnvironmentVariable('OMNIGRAPH_NET',   'mcp-client_client-net', 'User')
 ```
 
 ```bash
 # Linux/macOS — in ~/.bashrc / ~/.zshrc, or a systemd user env
 export OMNIGRAPH_TOKEN=<token from .env.shared>
-export OMNIGRAPH_NET=mcp-server_mcp-net
+export OMNIGRAPH_NET=mcp-client_client-net
 ```
 
 Verify in a **new** shell, then restart the agent:
@@ -278,7 +278,7 @@ Verify in a **new** shell, then restart the agent:
 ```powershell
 [Environment]::GetEnvironmentVariable('OMNIGRAPH_TOKEN','User')   # non-empty
 docker network inspect $env:OMNIGRAPH_NET --format '{{range .Containers}}{{.Name}} {{end}}'
-#   ^ MUST list omnigraph-server. If it prints nothing, you have the wrong network.
+#   ^ MUST list omnigraph-local (or omnigraph-server on an older stack). If it prints nothing, you have the wrong network.
 ```
 
 Then in a fresh agent session `graphs_list` should return 5 graphs and `schema_get` should
@@ -287,7 +287,7 @@ alternative is a user-scope `.mcp.json` under `~/.claude.json` (untracked) holdi
 literal token — never in the repo's `.mcp.json`.
 
 > `OMNIGRAPH_BASE_URL` is **not** in this list on purpose. This repo's `.mcp.json` passes it
-> explicitly (`-e OMNIGRAPH_BASE_URL=http://omnigraph-server:8080`), so setting it in your
+> explicitly (`-e OMNIGRAPH_BASE_URL=http://omnigraph-local:8080`), so setting it in your
 > environment has no effect on the bridge. And do not confuse `OMNIGRAPH_GRAPH_ID` (the
 > **bridge's** graph) with `OMNIGRAPH_GRAPH` (the **viewer's**).
 
@@ -362,8 +362,8 @@ curl -s -X POST "$CENTRAL_URL/graphs/<g>/export" -H "Authorization: Bearer $CENT
 
 | Symptom | What it means / do |
 |---|---|
-| `edges` > `distinct edges` | duplicates. **Do not sync into it.** Repair: export → `omnigraph_jsonl.py dedup` → compare against `cluster/seed/<g>.jsonl` → delete every node (edges cascade) → merge-load the deduped export → re-verify. Smallest graph first. |
-| `all columns in a record batch must have the same length` | the Lance bug. The load failed *staged*, so the graph survives — but it can leave Lance HEAD ahead of the manifest, after which **every** load to that graph fails while reads still work. **`docker restart omnigraph-server`** recovers it; no data lost. |
+| `edges` > `distinct edges` | duplicates. **Do not sync into it.** Repair: export → `omnigraph_jsonl.py dedup` → compare against the central copy → delete every node (edges cascade) → merge-load the deduped export → re-verify. Smallest graph first. |
+| `all columns in a record batch must have the same length` | the Lance bug. The load failed *staged*, so the graph survives — but it can leave Lance HEAD ahead of the manifest, after which **every** load to that graph fails while reads still work. **`docker restart omnigraph-local` (`omnigraph-server` on an older stack)** recovers it; no data lost. |
 | `Concurrent modification: table version N already exists` | something pushed an unchanged table. Should not happen now — if it does, `pushset` let an identical node through. |
 | `Connection refused` from the CLI container | `LOCAL_URL_CONTAINER` is wrong (probably `127.0.0.1`). `pull_graph.py` pre-flights this and refuses to purge. |
 | Sync exits non-zero | read the message — it names the graph and the failing command. Your backup is in `omnigraph-setup/backups/`. Central is only ever touched by a delta, so a failed run leaves it consistent. |

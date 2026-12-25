@@ -84,7 +84,7 @@ reports rather than edits.
 [`setup-sync.ps1`](setup-sync.ps1) (Windows) and [`setup-sync.sh`](setup-sync.sh)
 (Linux/macOS/WSL) configure **and schedule** the sync in one command. They read
 `OMNIGRAPH_TOKEN` from `../.env.shared`, detect the docker network from the **running**
-`omnigraph-server`, write `.env`, prove it with a dry run, and only then register the
+the running local server container (`omnigraph-local`, or the older `omnigraph-server`), write `.env`, prove it with a dry run, and only then register the
 Scheduled Task / systemd timer (default: every 5 minutes).
 
 ```powershell
@@ -167,57 +167,12 @@ So agents write to local `main` and stay dumb about branches; the sync creates
   rollback — is in
   REMOTE-SYNC-TEST-PLAN (retired agent-skills repo, history; see [SYNC-MANUAL.md](SYNC-MANUAL.md)).
 
-See [`../servers/omnigraph/README.md`](../servers/omnigraph/README.md) and the [structured-memory skill](../../../.agents/skills/structured-memory/SKILL.md).
+See the [structured-memory skill](../../../.agents/skills/structured-memory/SKILL.md).
 
-## Automatic dedup (server-side)
+## Duplicate cleanup (server-side)
 
-Omnigraph auto-merges nodes that share a slug (@key), but two things it cannot
-collapse on its own: (a) the same node under DIFFERENT slugs (a case variant like
-`Finance-Repo` vs `finance-repo`, or slug drift), and (b) **duplicate edges** — edges are not
-slug-keyed, so any cross-store `export → load --merge` (a device-branch merge, or
-reconciling two clients) APPENDS them, and the GQ API has **no way to delete an
-individual edge** (edges expose no queryable `id`, and `where from=.. and to=..`
-does not parse). [`../scripts/dedup-graph.py`](../scripts/dedup-graph.py) fixes
-both: it groups nodes by `(type, casefold(slug))` (add `--by-name` for same-label
-too), picks a canonical slug, redirects the duplicates' edges, merges fields, and
-**de-dupes edges by `(type,from,to)`**, then rebuilds (export → reset store →
-`load --mode overwrite`, the one reliable write path — measured on v0.8.1; not
-re-measured on 0.13). It triggers on
-node **or** edge duplicates, so the hourly timer keeps the graph clean after any
-device sync. It is **idempotent** and a **cheap no-op when clean** (only rebuilds
-when duplicates exist — a brief outage then). Preview with `--dry-run`.
-
-The script now defaults to the 0.13 image and **fails closed** on any image >= 0.13:
-its store wipe is a 0.8.x-only procedure that would destroy the 0.13 bucket and the
-0.8.1 rollback bucket. On a 0.8.x stack pass `--image
-modernrelay/omnigraph-server:v0.8.<patch>` explicitly — a no-argument run aborts by
-design; on a 0.13 stack do NOT use it, use the export/import path
-(`scripts/omnigraph-migrate-013.py`, Server repo).
-
-> **This is the only way to remove duplicate edges** — a client (Windows/laptop)
-> cannot, because the fix needs a store reset (MinIO volume) on the server host.
-> After a cross-store merge leaves dup edges on central, the client sync's
-> `verify` gate correctly **refuses to pull** (protecting the clean local copy)
-> until this server-side sweep runs.
-
-Run it on the **memory server host** on a timer (not on clients — one authority
-dedups). Install [`dedup-graph.service`](dedup-graph.service) +
-[`dedup-graph.timer`](dedup-graph.timer):
-
-```bash
-mkdir -p ~/.config/systemd/user
-# @AUTOOS_ROOT@ is a placeholder — render it to the checkout root (three dirs up
-# from this omnigraph-setup/ file) before copying, or the timer runs a literal
-# "@AUTOOS_ROOT@/..." path and fails. The .timer has no token and copies verbatim.
-AUTOOS_ROOT="$(cd ../../.. && pwd)"
-sed "s|@AUTOOS_ROOT@|$AUTOOS_ROOT|g" dedup-graph.service > ~/.config/systemd/user/dedup-graph.service
-cp dedup-graph.timer ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now dedup-graph.timer     # hourly sweep
-```
-
-> The sweep is a 0.8.x-only procedure: `dedup-graph.py` now fails closed on its 0.13
-> default image (aborts, exit 1), so on a 0.8.x host the unit's `ExecStart` needs
-> `--image modernrelay/omnigraph-server:v0.8.<patch>` appended **before** the timer is
-> enabled. A 0.13 host has no dedup path and should not enable the timer (follow-up
-> AO-DEDUP-013).
+Duplicate nodes and edges on central are repaired by the server-side sweep, which is
+kept in the owner's private infrastructure repository and runs there on a timer. A client
+cannot remove duplicate edges: the fix needs a store reset on the server host. After a
+cross-store merge leaves duplicate edges on central, the client sync's `verify` gate
+correctly **refuses to pull** (protecting the clean local copy) until that sweep has run.

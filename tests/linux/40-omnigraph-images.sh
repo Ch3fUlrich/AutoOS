@@ -2,117 +2,6 @@
 # sourced by tests/run-tests.sh; shares its harness and globals
 # shellcheck disable=SC2034,SC2154
 
-# ─── SPEC-OMNI A6: the GHCR viewer-image workflow ───────────────────────────
-# The canonical image build moved off the LAN (operator 2026-09-28): GitHub
-# Actions on a GitHub-hosted runner pushes SHA-tagged images to GHCR with the
-# automatic GITHUB_TOKEN. These cases pin the properties that make that safe —
-# SHA tags only (a floating tag makes a deployed image untraceable to its
-# commit), a narrow path trigger (every push would be a needless registry
-# write), and no operator-supplied registry secret on this path.
-describe "omnigraph images workflow"
-
-OMNI_WF="$ROOT/.github/workflows/omnigraph-images.yml"
-
-if it "omnigraph images: the workflow file exists"; then
-    [[ -f "$OMNI_WF" ]] && pass || fail "missing $OMNI_WF"
-fi
-
-if it "omnigraph images: the workflow parses as YAML"; then
-    # PyYAML is deliberately not a suite dependency, so probe for a python that
-    # has it, then fall back to yamllint (which CI installs and runs over
-    # .github/). A parse failure must fail loudly; only a machine with neither
-    # skips, and CI always has yamllint.
-    omni_py=""
-    for omni_candidate in python3 /usr/bin/python3; do
-        command -v "$omni_candidate" >/dev/null 2>&1 || continue
-        if "$omni_candidate" -c 'import yaml' 2>/dev/null; then omni_py="$omni_candidate"; break; fi
-    done
-    if [[ -n "$omni_py" ]]; then
-        out="$("$omni_py" - "$OMNI_WF" 2>&1 <<'PY'
-import sys
-import yaml
-with open(sys.argv[1], encoding="utf-8") as fh:
-    yaml.safe_load(fh)
-PY
-)"; rc=$?
-        [[ $rc -eq 0 ]] && pass || fail "PyYAML rejected it: $(printf '%s\n' "$out" | head -3)"
-    elif has_cmd yamllint; then
-        out="$(yamllint -d '{extends: relaxed, rules: {line-length: {max: 140}}}' "$OMNI_WF" 2>&1)" \
-            && pass || fail "$(printf '%s\n' "$out" | head -5)"
-    else
-        skip "no PyYAML and no yamllint"
-    fi
-fi
-
-if it "omnigraph images: the tag is the git SHA on ghcr.io, never a floating tag"; then
-    problems=""
-    if ! grep -qF 'ghcr.io/${{ steps.owner.outputs.lc }}/omnigraph-viewer:${{ github.sha }}' "$OMNI_WF"; then
-        problems+=" no ghcr.io/<owner>/omnigraph-viewer:<sha> tag;"
-    fi
-    # `latest` (or any moving tag) must never be an image tag: a deployed image
-    # has to stay traceable to the commit that built it. `ubuntu-latest` is the
-    # runner label, not a tag, so match a tag position (`:latest`) and the
-    # workflow's own `tags:` line rather than the bare word.
-    if grep -qE '^[[:space:]]*tags:' "$OMNI_WF" \
-        && grep -E '^[[:space:]]*tags:' "$OMNI_WF" | grep -qi 'latest'; then
-        problems+=" the tags: line references a floating tag;"
-    fi
-    if grep -qE ':latest([^a-zA-Z0-9_-]|$)' "$OMNI_WF"; then
-        problems+=" a :latest image tag is referenced;"
-    fi
-    [[ -z "$problems" ]] && pass || fail "$problems"
-fi
-
-if it "omnigraph images: the owner is lowercased before it reaches the tag (GHCR requirement)"; then
-    problems=""
-    grep -qE '\$\{GITHUB_REPOSITORY_OWNER,,\}' "$OMNI_WF" \
-        || problems+=" no lowercase transform of GITHUB_REPOSITORY_OWNER;"
-    grep -qF 'ghcr.io/${{ github.repository_owner }}' "$OMNI_WF" \
-        && problems+=" the raw (possibly mixed-case) owner is still used in a tag;"
-    [[ -z "$problems" ]] && pass || fail "$problems"
-fi
-
-if it "omnigraph images: publishing is main-only; a branch build never pushes"; then
-    problems=""
-    if ! grep -qF "github.ref == 'refs/heads/main'" "$OMNI_WF"; then
-        problems+=" no main-only gate found;"
-    fi
-    # The build-push-action's own push: must be gated, not a bare 'true' -- a
-    # bare true is exactly the bug (CI 36440796992) that published from a lane branch.
-    if grep -qE '^[[:space:]]*push:[[:space:]]*true[[:space:]]*$' "$OMNI_WF"; then
-        problems+=" push: true is unconditional;"
-    fi
-    [[ -z "$problems" ]] && pass || fail "$problems"
-fi
-
-if it "omnigraph images: it triggers only on the viewer paths and this workflow file"; then
-    problems=""
-    grep -qE '^[[:space:]]*push:' "$OMNI_WF" || problems+=" no push trigger;"
-    grep -qF 'infra/mcp-servers/servers/omnigraph-viewer/**' "$OMNI_WF" \
-        || problems+=" the viewer path filter is missing;"
-    grep -qF '.github/workflows/omnigraph-images.yml' "$OMNI_WF" \
-        || problems+=" the workflow's own path filter is missing;"
-    # An automatic trigger outside the intended paths (PR/schedule/run) would
-    # fire the build — and a registry write — where it is not wanted.
-    if grep -qE '^[[:space:]]*(pull_request|schedule|workflow_run|release):' "$OMNI_WF"; then
-        problems+=" an unintended trigger is present;"
-    fi
-    [[ -z "$problems" ]] && pass || fail "$problems"
-fi
-
-if it "omnigraph images: packages: write via the automatic GITHUB_TOKEN, no operator registry secret"; then
-    problems=""
-    grep -qE '^[[:space:]]*packages:[[:space:]]*write' "$OMNI_WF" || problems+=" packages: write is missing;"
-    grep -qE '^[[:space:]]*contents:[[:space:]]*read' "$OMNI_WF" || problems+=" contents: read is missing;"
-    grep -qF 'secrets.GITHUB_TOKEN' "$OMNI_WF" || problems+=" GITHUB_TOKEN is not used;"
-    # Harbor/Forgejo are for local test builds; no operator registry credential
-    # belongs on the tracked GHCR path.
-    if grep -qE 'secrets\.(REGISTRY|HARBOR|FORGEJO)' "$OMNI_WF"; then
-        problems+=" an operator registry secret is referenced;"
-    fi
-    [[ -z "$problems" ]] && pass || fail "$problems"
-fi
-
 # ─── D-1038 P4b: the bridge container pins the bridge verified against 0.13 ──
 # The image build context is not derivable from the catalog, so this case is the
 # ONE place that states the intended bridge version — bumping the pin on purpose
@@ -161,67 +50,12 @@ if it "omnigraph images: the bridge Dockerfile pins the 0.13.0 bridge on node >=
     [[ -z "$problems" ]] && pass || fail "$problems"
 fi
 
-# ─── D-1038 A2: the viewer speaks the 0.13 HTTP contract ────────────────────
-# omnigraph-server 0.13.0 answers HTTP 400 {"code":"api_contract_mismatch"} to
-# every request except /healthz that lacks the header `omnigraph-http-api: 0.13`,
-# so the committed viewer (which holds the bearer token and makes five calls to
-# the server) shows nothing against 0.13. Static case — flask is not installed,
-# so app.py is never imported; the contract lives in one shared `_headers` dict
-# and every call site must pass it. Also asserts the viewer reads nothing whose
-# shape changed in 0.13 (it never touches /snapshot).
-OMNI_VIEWER_APP="$ROOT/infra/mcp-servers/servers/omnigraph-viewer/app.py"
-
-if it "D-1038 A2: omnigraph-viewer sends the omnigraph-http-api: 0.13 header on every Omnigraph call"; then
-    problems=""
-    if [[ ! -f "$OMNI_VIEWER_APP" ]]; then
-        problems+=" missing $OMNI_VIEWER_APP;"
-    else
-        # (a) the contract is a module constant folded into the single `_headers`
-        # definition, so all five call sites carry it.
-        grep -qE '^CONTRACT_HEADER = "omnigraph-http-api"' "$OMNI_VIEWER_APP" \
-            || problems+=' app.py does not define CONTRACT_HEADER = "omnigraph-http-api";'
-        grep -qE '^CONTRACT_VERSION = "0\.13"' "$OMNI_VIEWER_APP" \
-            || problems+=' app.py does not define CONTRACT_VERSION = "0.13";'
-        omni_hdr_ln="$(grep -nE '^_headers = \{' "$OMNI_VIEWER_APP" | head -1 | cut -d: -f1 || true)"
-        if [[ -z "$omni_hdr_ln" ]]; then
-            problems+=" app.py has no module-level _headers = { definition;"
-        else
-            omni_hdr="$(sed -n "${omni_hdr_ln},$((omni_hdr_ln+1))p" "$OMNI_VIEWER_APP")"
-            grep -qE 'CONTRACT_HEADER|"omnigraph-http-api"' <<<"$omni_hdr" \
-                || problems+=" the _headers dict does not carry the contract header;"
-        fi
-        # (b) every requests.get/post/request call passes headers=_headers. A call
-        # may wrap onto continuation lines, so read up to 2 lines past the match;
-        # the five sites are far more than 3 lines apart, so the window cannot
-        # bleed into the next call. >= 5 so an empty match cannot pass.
-        omni_n=0
-        while IFS=: read -r omni_ln omni_rest; do
-            [[ -n "$omni_ln" ]] || continue
-            omni_n=$((omni_n+1))
-            seg="$(sed -n "${omni_ln},$((omni_ln+2))p" "$OMNI_VIEWER_APP")"
-            grep -q 'headers=_headers' <<<"$seg" \
-                || problems+=" app.py:${omni_ln} requests call without headers=_headers;"
-        done < <(grep -nE 'requests\.(get|post|request)\(' "$OMNI_VIEWER_APP")
-        (( omni_n >= 5 )) || problems+=" only $omni_n requests calls found, expected at least 5;"
-        # (c) the 0.13 snapshot re-shape cannot hit it: no /snapshot call, and no
-        # reading of row_count/tables (the "tables" check is the quoted JSON key —
-        # the HTML placeholder prose is not one).
-        if grep -qF '/snapshot' "$OMNI_VIEWER_APP"; then
-            problems+=" app.py calls /snapshot;"
-        fi
-        if grep -qE 'row_count|"tables"' "$OMNI_VIEWER_APP"; then
-            problems+=" app.py reads a re-shaped snapshot field (row_count/tables);"
-        fi
-    fi
-    [[ -z "$problems" ]] && pass || fail "$problems"
-fi
-
 # ─── Omnigraph cluster declaration (SPEC-OMNI A6) ───────────────────────────
 # The graph list names repositories, so the live cluster.yaml must never be
-# tracked; the example and its schema must be, or the shape is undocumented.
+# tracked; the example must be, or the shape is undocumented.
 describe "omnigraph cluster declaration"
 
-if it "omnigraph cluster: cluster.yaml is gitignored while the example + schema are tracked"; then
+if it "omnigraph cluster: cluster.yaml is gitignored while the example is tracked"; then
     problems=""
     if ! git -C "$ROOT" check-ignore -q -- infra/mcp-servers/cluster/cluster.yaml; then
         problems+=" cluster.yaml is not gitignored;"
@@ -231,65 +65,34 @@ if it "omnigraph cluster: cluster.yaml is gitignored while the example + schema 
     fi
     [[ -f "$ROOT/infra/mcp-servers/cluster/cluster.yaml.example" ]] \
         || problems+=" cluster.yaml.example is missing;"
-    [[ -f "$ROOT/infra/mcp-servers/cluster/cluster.schema.json" ]] \
-        || problems+=" cluster.schema.json is missing;"
     [[ -z "$problems" ]] && pass || fail "$problems"
 fi
 
-if it "omnigraph cluster: the schema is valid JSON and describes the example's shape"; then
-    if ! has_cmd python3; then
-        skip "no python3 to check the schema"
-    else
-        out="$(python3 - "$ROOT/infra/mcp-servers/cluster/cluster.schema.json" <<'PY' 2>&1
-import json
-import sys
-schema = json.load(open(sys.argv[1], encoding="utf-8"))
-required = set(schema.get("required", []))
-missing = {"version", "metadata", "storage", "state", "graphs"} - required
-if missing:
-    print("schema is missing required keys: %s" % ", ".join(sorted(missing)))
-    raise SystemExit(1)
-if not isinstance(schema.get("properties"), dict) or "graphs" not in schema["properties"]:
-    print("schema does not describe the graphs map")
-    raise SystemExit(1)
-PY
-)"; rc=$?
-        [[ $rc -eq 0 ]] && pass || fail "$(printf '%s\n' "$out" | head -3)"
-    fi
-fi
-
 # ─── D-1038 P7e3: the example's storage root is the root the stacks apply ─────
-# The compose stacks run apply-fresh-013.sh against `s3://${S3_BUCKET:-…}/cluster`,
+# The client compose offline profile runs apply-fresh-013.sh against `s3://${S3_BUCKET:-…}/cluster`,
 # but an operator who `cp cluster.yaml.example cluster.yaml` unedited gets whatever
 # bucket is WRITTEN there — and apply reads that file, not the compose default. A
 # bare `omnigraph` would have the 0.13 server share a bucket a 0.8.x server wrote
-# to, which corrupts both. The bucket is extracted from both compose files rather
-# than hard-coded, so renaming it in either place fails this test. Static —
+# to, which corrupts both. The bucket is extracted from the compose file rather
+# than hard-coded, so renaming it there fails this test. Static —
 # nothing boots.
 OGC_EXAMPLE="$ROOT/infra/mcp-servers/cluster/cluster.yaml.example"
-OGC_SERVER="$ROOT/infra/mcp-servers/docker-compose.server.yml"
 OGC_CLIENT="$ROOT/infra/mcp-servers/docker-compose.client.yml"
 
 if it "omnigraph cluster: the example's storage root is the compose default bucket"; then
     problems=""
-    for ogc_f in "$OGC_EXAMPLE" "$OGC_SERVER" "$OGC_CLIENT"; do
+    for ogc_f in "$OGC_EXAMPLE" "$OGC_CLIENT"; do
         [[ -f "$ogc_f" ]] || problems+=" missing $ogc_f;"
     done
     if [[ -z "$problems" ]]; then
-        srv_bucket="$(grep -oE 'S3_BUCKET:-[A-Za-z0-9_-]+' "$OGC_SERVER" | head -1)"
-        srv_bucket="${srv_bucket#S3_BUCKET:-}"
         cli_bucket="$(grep -oE 'S3_BUCKET:-[A-Za-z0-9_-]+' "$OGC_CLIENT" | head -1)"
         cli_bucket="${cli_bucket#S3_BUCKET:-}"
-        [[ -n "$srv_bucket" ]] || problems+=" no S3_BUCKET:- default in $OGC_SERVER;"
         [[ -n "$cli_bucket" ]] || problems+=" no S3_BUCKET:- default in $OGC_CLIENT;"
-        if [[ -n "$srv_bucket" && -n "$cli_bucket" && "$srv_bucket" != "$cli_bucket" ]]; then
-            problems+=" the two compose files default to different buckets ($srv_bucket vs $cli_bucket);"
-        fi
 
         ogc_lines="$(grep -cE '^[[:space:]]*storage:' "$OGC_EXAMPLE")"
         [[ "$ogc_lines" -eq 1 ]] || problems+=" $ogc_lines storage: lines (want exactly 1);"
         storage="$(sed -nE 's/^[[:space:]]*storage:[[:space:]]*([^[:space:]]*).*/\1/p' "$OGC_EXAMPLE" | head -1)"
-        want_root="s3://${srv_bucket}/cluster"
+        want_root="s3://${cli_bucket}/cluster"
         [[ "$storage" == "$want_root" ]] \
             || problems+=" the example writes storage: [$storage], the stacks apply [$want_root];"
 
@@ -300,140 +103,20 @@ if it "omnigraph cluster: the example's storage root is the compose default buck
     [[ -z "$problems" ]] && pass || fail "$problems"
 fi
 
-# ─── Fleet rule D-825: apply-cluster.sh converges the live store only on a GO ──
-# apply-cluster.sh has no read-only mode — every run applies cluster/ to the live
-# MinIO-backed omnigraph store and restarts the server — so it must refuse without
-# --go <ref> and --go-sha <sha> equal to this checkout's HEAD. The refusals exit at
-# the very top, before the cd/docker/snapshot, so they touch nothing; the happy path
-# is exercised here only against a throwaway tree (no live store exists in the suite).
-# D-852 (2026-10-09): and every case below runs with the stand-in binaries first on
-# PATH, so a gate that ever stops refusing mid-run meets a recording stub and a
-# closed port instead of `docker stop omnigraph-server` on the host. See
-# gate_stubs_make / gate_stub_run in tests/run-tests.sh.
-describe "omnigraph cluster apply gate"
-
-APC_SH="$ROOT/infra/mcp-servers/scripts/apply-cluster.sh"
-
-if it "apply-cluster: refuses to converge with no --go and touches nothing"; then
-    d="$(mktemp -d)"
-    gate_stubs_make "$d/stub"
-    out="$( ( cd "$d" && gate_stub_run "$d" -- bash "$APC_SH" ) 2>&1)"; rc=$?
-    ok=1
-    [[ $rc -ne 0 ]] || { ok=0; echo "a --go-less converge exited 0" >&2; }
-    [[ "$out" == *"refusing to converge the live omnigraph store without --go"* ]] \
-        || { ok=0; echo "no D-825 refusal: $out" >&2; }
-    [[ "$out" != *"GO:"* ]] || { ok=0; echo "printed a GO line on a refused run: $out" >&2; }
-    [[ ! -e "$d/.graph-backup" ]] || { ok=0; echo "the refused run wrote a backup dir" >&2; }
-    [[ ! -s "$d/stub/calls.log" ]] || { ok=0; echo "the refused run reached a host binary: $(cat "$d/stub/calls.log")" >&2; }
-    rm -rf "$d"
-    if (( ok )); then pass; else fail "apply-cluster converged the live store with no --go"; fi
-fi
-
-if it "apply-cluster: refuses a malformed --go reference"; then
-    d="$(mktemp -d)"
-    gate_stubs_make "$d/stub"
-    sha="$(git -C "$ROOT" rev-parse HEAD)"
-    out="$(gate_stub_run "$d" -- bash "$APC_SH" --go "not-a-ref" --go-sha "$sha" 2>&1)"; rc=$?
-    ok=1
-    [[ $rc -ne 0 ]] || { ok=0; echo "a malformed --go reference exited 0" >&2; }
-    [[ "$out" == *"is not a judge run id"* ]] || { ok=0; echo "no ref-format refusal: $out" >&2; }
-    rm -rf "$d"
-    if (( ok )); then pass; else fail "apply-cluster accepted a malformed --go"; fi
-fi
-
-if it "apply-cluster: refuses when --go-sha is not this checkout's HEAD"; then
-    d="$(mktemp -d)"
-    gate_stubs_make "$d/stub"
-    out="$(gate_stub_run "$d" -- bash "$APC_SH" --go D-825 --go-sha 0000000000000000000000000000000000000000 2>&1)"; rc=$?
-    ok=1
-    [[ $rc -ne 0 ]] || { ok=0; echo "a wrong --go-sha exited 0" >&2; }
-    [[ "$out" == *"is not this checkout's HEAD"* ]] || { ok=0; echo "no sha-mismatch refusal: $out" >&2; }
-    rm -rf "$d"
-    if (( ok )); then pass; else fail "apply-cluster converged on a --go-sha that is not HEAD"; fi
-fi
-
-if it "apply-cluster: --go=OS-0 with a non-HEAD --go-sha= still refuses"; then
-    d="$(mktemp -d)"
-    gate_stubs_make "$d/stub"
-    out="$(gate_stub_run "$d" -- bash "$APC_SH" --go=OS-0 --go-sha=abcdef 2>&1)"; rc=$?
-    [[ $rc -ne 0 && "$out" == *"is not this checkout's HEAD"* ]] && pass \
-        || fail "the =-form args were not gated: rc=$rc out=$out"
-fi
-
-# ─── The same D-825 gate on the Python live-store tools (dedup / populate / split) ──
-# They mutate the running omnigraph store (a reset + overwrite-load, an overwrite-load,
-# or a merge-load / node delete), so like apply-cluster.sh a mutating run refuses without
+# ─── The same D-825 gate on the live-store tools kept in this checkout (populate / compact) ──
+# They mutate the running omnigraph store (an overwrite-load, a compaction), so a mutating
+# run refuses without
 # --go/--go-sha. D-852: the gate is no longer the only thing that keeps a case off the
 # host — every case here runs against a fresh temp dir whose stand-in docker/curl/systemctl
 # record the call instead of making it, and the cases that CLEAR the gate assert the
 # record, because "the gate let it through" is only proven by what it then reached.
 OG_PY="$ROOT/infra/mcp-servers/scripts"
 _head() { git -C "$ROOT" rev-parse HEAD; }
-# The cases below test the D-825 GO gate, so they must reach it: dedup-graph.py's
-# --image default is the pinned v0.13.0 reference, which refuse_unsupported_image
-# fails closed on (the store wipe it guards against is a 0.8-only procedure) — and
-# that abort happens before the gate. Every gate case names a 0.8 image explicitly.
-DEDUP_IMG08=(--image modernrelay/omnigraph-server:v0.8.1)
-# D-1038 P4c4: apply-cluster.sh and compact-graphs.ps1 default to the pinned 0.13
-# reference too, and their image guards fail closed on it — so every case that runs
-# either script past its guard (to test the D-825 gate or anything else) must name a
-# 0.8 image in OMNIGRAPH_IMAGE. This is the KEY=VAL form gate_stub_run takes, kept in
-# one shared variable for the same reason as DEDUP_IMG08 above.
+# D-1038 P4c4: compact-graphs.ps1 defaults to the pinned 0.13 reference, and its image
+# guard fails closed on it — so every case that runs it past the guard (to test the D-825
+# gate or anything else) must name a 0.8 image in OMNIGRAPH_IMAGE. This is the KEY=VAL
+# form gate_stub_run takes, kept in one shared variable.
 APC_IMG08="OMNIGRAPH_IMAGE=modernrelay/omnigraph-server:v0.8.1"
-
-if it "D-825: dedup-graph refuses a live dedup with no --go and touches nothing"; then
-    d="$(mktemp -d)"
-    gate_stubs_make "$d/stub"
-    out="$(gate_stub_run "$d" -- python3 "$OG_PY/dedup-graph.py" "${DEDUP_IMG08[@]}" 2>&1)"; rc=$?
-    ok=1
-    [[ $rc -ne 0 ]] || { ok=0; echo "a --go-less dedup exited 0" >&2; }
-    [[ "$out" == *"refusing to dedup the live omnigraph store without --go"* ]] \
-        || { ok=0; echo "no D-825 refusal: $out" >&2; }
-    [[ "$out" != *"GO:"* ]] || { ok=0; echo "printed a GO line on a refused run: $out" >&2; }
-    [[ ! -s "$d/stub/calls.log" ]] || { ok=0; echo "the refused run reached a host binary: $(cat "$d/stub/calls.log")" >&2; }
-    rm -rf "$d"
-    if (( ok )); then pass; else fail "dedup-graph deduped with no --go"; fi
-fi
-
-if it "D-825: dedup-graph refuses a malformed --go reference" ; then
-    d="$(mktemp -d)"
-    gate_stubs_make "$d/stub"
-    out="$(gate_stub_run "$d" -- python3 "$OG_PY/dedup-graph.py" "${DEDUP_IMG08[@]}" --go not-a-ref --go-sha "$(_head)" 2>&1)"; rc=$?
-    [[ $rc -ne 0 && "$out" == *"is not a judge run id"* ]] && pass \
-        || fail "a malformed --go reference was accepted: rc=$rc out=$out"
-fi
-
-if it "D-825: dedup-graph refuses when --go-sha is not this checkout's HEAD"; then
-    d="$(mktemp -d)"
-    gate_stubs_make "$d/stub"
-    out="$(gate_stub_run "$d" -- python3 "$OG_PY/dedup-graph.py" "${DEDUP_IMG08[@]}" --go D-825 --go-sha 0000000000000000000000000000000000000000 2>&1)"; rc=$?
-    [[ $rc -ne 0 && "$out" == *"is not this checkout's HEAD"* ]] && pass \
-        || fail "a wrong --go-sha was accepted: rc=$rc out=$out"
-fi
-
-if it "D-825: dedup-graph --dry-run needs no --go and is unchanged"; then
-    d="$(mktemp -d)"
-    gate_stubs_make "$d/stub"
-    out="$(gate_stub_run "$d" -- python3 "$OG_PY/dedup-graph.py" "${DEDUP_IMG08[@]}" --dry-run 2>&1)"; rc=$?
-    [[ "$out" != *"refusing to dedup the live omnigraph store"* ]] && pass \
-        || fail "the dry run hit the D-825 gate: $out"
-fi
-
-if it "D-825: dedup-graph a valid --go + --go-sha echoes GO first and proceeds"; then
-    # A CLEARED gate hands the script to the live stack next, so this is the case the
-    # 2026-10-09 incident turned on: the GO line proves the gate opened, and the stand-in
-    # log proves the run that followed it talked to a stub, never to docker on the host.
-    d="$(mktemp -d)"
-    gate_stubs_make "$d/stub"
-    out="$(gate_stub_run "$d" -- python3 "$OG_PY/dedup-graph.py" "${DEDUP_IMG08[@]}" --go D-825 --go-sha "$(_head)" 2>&1)"; rc=$?
-    first_line="$(printf '%s\n' "$out" | head -1)"
-    ok=1
-    [[ "$first_line" == "GO: D-825 sha=$(_head)" ]] \
-        || { ok=0; echo "the GO line was not first or the gate refused: [$first_line]" >&2; }
-    gate_stub_saw "$d/stub" docker || { ok=0; echo "the cleared run never reached a stand-in binary: $(cat "$d/stub/calls.log")" >&2; }
-    rm -rf "$d"
-    if (( ok )); then pass; else fail "a valid GO did not reach the stand-in stack"; fi
-fi
 
 if it "D-825: populate-embeddings refuses an overwrite-load with no --go"; then
     d="$(mktemp -d)"
@@ -449,22 +132,6 @@ if it "D-825: populate-embeddings --no-load needs no --go and is unchanged"; the
     out="$(gate_stub_run "$d" -- python3 "$OG_PY/populate-embeddings.py" --seeds x.jsonl --no-load 2>&1)"; rc=$?
     [[ "$out" != *"refusing to overwrite-load the live omnigraph graph"* ]] && pass \
         || fail "--no-load hit the D-825 gate: $out"
-fi
-
-if it "D-825: split-project-graph refuses --apply with no --go"; then
-    d="$(mktemp -d)"
-    gate_stubs_make "$d/stub"
-    out="$(gate_stub_run "$d" -- python3 "$OG_PY/split-project-graph.py" some-project --apply 2>&1)"; rc=$?
-    [[ $rc -ne 0 && "$out" == *"refusing to write to the live omnigraph graph without --go"* ]] \
-        && pass || fail "--apply was not refused: rc=$rc out=$out"
-fi
-
-if it "D-825: split-project-graph a dry run (no --apply) needs no --go and is unchanged"; then
-    d="$(mktemp -d)"
-    gate_stubs_make "$d/stub"
-    out="$(gate_stub_run "$d" -- python3 "$OG_PY/split-project-graph.py" some-project 2>&1)"; rc=$?
-    [[ "$out" != *"refusing to write to the live omnigraph graph"* ]] && pass \
-        || fail "a dry run hit the D-825 gate: $out"
 fi
 
 if it "D-825: compact-graphs.ps1 gate is present (refuses without -Go)"; then
@@ -488,7 +155,7 @@ fi
 # A judge run id, a D-<n> decision, an OS-<n> item: any of them matches the regex, and
 # matching the regex used to be the whole check, so `--go D-1` opened the gate. The
 # lookup now lives in _go_gate.py — one implementation, imported by the Python tools and
-# execed by apply.sh / apply-cluster.sh / the PowerShell twins (invoke-go-gate.ps1) — so
+# execed by apply.sh / the PowerShell twins (invoke-go-gate.ps1) — so
 # these cases prove the shared verdict, and the 34-ai-services.sh battery proves the
 # bash gate reaches it. Every case here stays on the REFUSAL side: passing the gate of a
 # live-store tool would mean a real docker call, and there is no stack in the suite.
@@ -497,166 +164,15 @@ if it "D-825: the ref-existence gate unit tests (python3 tests/test_go_gate_ref.
         || fail "$(printf '%s\n' "$out" | tail -n 20)"
 fi
 
-if it "D-1038: agent-skills seed has no data.id, 0.13 refuses it (python3 tests/test_agent_skills_seed.py)"; then
-    out="$(python3 tests/test_agent_skills_seed.py 2>&1)" && pass \
-        || fail "$(printf '%s\n' "$out" | tail -n 20)"
-fi
-
-if it "D-825: dedup-graph refuses a --go that names no decision, exact id only"; then
-    d="$(mktemp -d)"
-    gate_stubs_make "$d/stub"
-    printf '| D-825 | all L1s | only an explicit GO counts | router |\n' >"$d/log.md"
-    ok=1
-    for ref in D-9999 D-82; do
-        out="$(gate_stub_run "$d" "AUTOOS_DECISIONS_LOG=$d/log.md" -- \
-            python3 "$OG_PY/dedup-graph.py" "${DEDUP_IMG08[@]}" --go "$ref" --go-sha "$(_head)" 2>&1)"; rc=$?
-        [[ $rc -ne 0 ]] || { ok=0; echo "--go $ref cleared the gate: $out" >&2; }
-        [[ "$out" == *"names no decision"* ]] || { ok=0; echo "$ref: no existence refusal: $out" >&2; }
-        [[ "$out" != *"GO:"* ]] || { ok=0; echo "$ref: printed a GO line for nothing: $out" >&2; }
-    done
-    [[ ! -s "$d/stub/calls.log" ]] \
-        || { ok=0; echo "a refused run reached a host binary: $(cat "$d/stub/calls.log")" >&2; }
-    rm -rf "$d"
-    if (( ok )); then pass; else fail "dedup-graph accepted a ref that names no artefact"; fi
-fi
-
-if it "D-825: dedup-graph refuses when the decisions log cannot be read"; then
-    d="$(mktemp -d)"
-    gate_stubs_make "$d/stub"
-    out="$(gate_stub_run "$d" "AUTOOS_DECISIONS_LOG=$d/no-such-dir/log.md" -- \
-        python3 "$OG_PY/dedup-graph.py" "${DEDUP_IMG08[@]}" --go D-825 --go-sha "$(_head)" 2>&1)"; rc=$?
-    ok=1
-    [[ $rc -ne 0 ]] || { ok=0; echo "an unreadable source cleared the gate: $out" >&2; }
-    [[ "$out" == *"cannot read the routing decisions log"* ]] \
-        || { ok=0; echo "no unreadable-source refusal: $out" >&2; }
-    rm -rf "$d"
-    if (( ok )); then pass; else fail "dedup-graph deduped on an unverifiable GO"; fi
-fi
-
-if it "D-825: dedup-graph --go-offline still refuses a bad --go-sha"; then
-    # The offline flag waives the artefact lookup, never the sha the GO names — and the
-    # refusal on the sha is what keeps this case safe to run with no stack at all.
-    d="$(mktemp -d)"
-    gate_stubs_make "$d/stub"
-    out="$(gate_stub_run "$d" -- python3 "$OG_PY/dedup-graph.py" "${DEDUP_IMG08[@]}" --go D-825 \
-        --go-sha 0000000000000000000000000000000000000000 --go-offline 2>&1)"; rc=$?
-    [[ $rc -ne 0 && "$out" == *"is not this checkout's HEAD"* ]] && pass \
-        || fail "--go-offline waived the sha bar: rc=$rc out=$out"
-fi
-
-# ─── D-1038 A1: the no-image run fails closed ────────────────────────────────
-# --image now defaults to the pinned v0.13.0 reference, and this script's rebuild
-# wipes the whole MinIO store — a 0.8-only procedure — so refuse_unsupported_image
-# aborts on that default BEFORE the D-825 GO gate. Every case above therefore names
-# a 0.8 image explicitly; this one is the flip itself, at harness level.
-if it "D-1038: dedup-graph with no --image aborts before the GO gate and touches nothing"; then
-    d="$(mktemp -d)"
-    gate_stubs_make "$d/stub"
-    ok=1
-    # A valid --go + --go-sha is the shape that used to open the gate and reach docker;
-    # --dry-run is the shape that used to start the export path. Both must now abort.
-    for _shape in go dry-run; do
-        case "$_shape" in
-            go)      _set=(--go D-825 --go-sha "$(_head)") ;;
-            dry-run) _set=(--dry-run) ;;
-        esac
-        out="$(gate_stub_run "$d" -- python3 "$OG_PY/dedup-graph.py" "${_set[@]}" 2>&1)"; rc=$?
-        [[ $rc -ne 0 ]] || { ok=0; echo "[$_shape] a no-image run exited 0" >&2; }
-        [[ "$out" == *"[dedup] ABORT:"* ]] \
-            || { ok=0; echo "[$_shape] no image refusal: $out" >&2; }
-        [[ "$out" != *"GO:"* ]] || { ok=0; echo "[$_shape] the gate opened on a refused image: $out" >&2; }
-    done
-    [[ ! -s "$d/stub/calls.log" ]] \
-        || { ok=0; echo "the refused run reached a host binary: $(cat "$d/stub/calls.log")" >&2; }
-    rm -rf "$d"
-    if (( ok )); then pass; else fail "dedup-graph ran live without a verifiable 0.8 image"; fi
-fi
-
-if it "D-825: apply-cluster refuses a --go that names no artefact, unknown flags still rc 2"; then
-    d="$(mktemp -d)"
-    gate_stubs_make "$d/stub"
-    ok=1
-    out="$(gate_stub_run "$d" -- bash "$APC_SH" --go D-9999 --go-sha "$(_head)" 2>&1)"; rc=$?
-    [[ $rc -ne 0 && "$out" == *"names no decision"* ]] \
-        || { ok=0; echo "apply-cluster converged on a ref that names nothing: rc=$rc out=$out" >&2; }
-    # The fixture tree (tests/fixtures/go-gate, exported by run-tests.sh) holds D-825:
-    # an id that IS there must not be refused, or the suite's own mutating cases break.
-    out="$(gate_stub_run "$d" -- bash "$APC_SH" --go D-82 --go-sha "$(_head)" 2>&1)"; rc=$?
-    [[ $rc -ne 0 && "$out" == *"names no decision"* ]] \
-        || { ok=0; echo "D-82 matched the fixture's D-825 line: rc=$rc out=$out" >&2; }
-    out="$(gate_stub_run "$d" -- bash "$APC_SH" --bogus 2>&1)"; rc=$?
-    [[ $rc -eq 2 && "$out" == *"unknown argument '--bogus'"* ]] \
-        || { ok=0; echo "an unknown argument was not refused: rc=$rc out=$out" >&2; }
-    out="$(gate_stub_run "$d" -- bash "$APC_SH" --go D-825 --go-sha 0000000000000000000000000000000000000000 --go-offline 2>&1)"; rc=$?
-    [[ $rc -ne 0 && "$out" == *"is not this checkout's HEAD"* ]] \
-        || { ok=0; echo "--go-offline waived the sha bar or was an unknown flag: rc=$rc out=$out" >&2; }
-    [[ ! -s "$d/stub/calls.log" ]] \
-        || { ok=0; echo "a refused run reached a host binary: $(cat "$d/stub/calls.log")" >&2; }
-    rm -rf "$d"
-    if (( ok )); then pass; else fail "apply-cluster.sh accepted an unverifiable --go"; fi
-fi
-
-# ─── D-1038 P4c4: apply-cluster.sh and compact-graphs.ps1 fail closed on >= 0.13 ────
-# Both are omnigraph-server 0.8.x procedures against the LIVE store: apply-cluster.sh
-# stops the server, runs `cluster apply` and starts it again (and on 0.13 the server
-# RETAINS its admission lock across shutdown, so the apply would hit state_lock_held),
-# compact-graphs.ps1 stops the stack for `omnigraph cleanup` + `optimize`. Nobody has
-# measured either sequence on 0.13, and their curls carry no omnigraph-http-api header.
-# The routing decision (D-1038) is: do NOT port now — pin the IMAGE defaults to the
-# 0.13 reference and refuse anything >= 0.13 (or unverifiable) before a single docker
-# or curl call, naming the production apply path and the port item AO-APPLY-CLUSTER-013.
-if it "D-1038 P4c4: apply-cluster fails closed on the default omnigraph 0.13 image and touches nothing"; then
-    # A GO that clears the D-825 gate (the fixture's D-825 + this checkout's HEAD, the
-    # same shape the dedup cleared-gate case above uses) — the run used to reach docker
-    # here; it must now abort at the image guard with nothing executed.
-    d="$(mktemp -d)"
-    gate_stubs_make "$d/stub"
-    out="$(gate_stub_run "$d" -- bash "$APC_SH" --go D-825 --go-sha "$(_head)" 2>&1)"; rc=$?
-    ok=1
-    [[ $rc -eq 2 ]] || { ok=0; echo "the default-image run exited $rc: $out" >&2; }
-    [[ "$out" == *"ABORT: image "* && "$out" == *"AO-APPLY-CLUSTER-013"* ]] \
-        || { ok=0; echo "no image refusal: $out" >&2; }
-    [[ "$out" == *"omnigraph-cluster-dir.sh"* ]] \
-        || { ok=0; echo "the refusal does not name the 0.13 production apply path: $out" >&2; }
-    [[ ! -s "$d/stub/calls.log" ]] \
-        || { ok=0; echo "the refused run reached a host binary: $(cat "$d/stub/calls.log")" >&2; }
-    rm -rf "$d"
-    if (( ok )); then pass; else fail "apply-cluster ran its 0.8.x procedure on a >= 0.13 default image"; fi
-fi
-
-if it "D-1038 P4c4: apply-cluster refuses a 0.13, a latest and an untagged omnigraph OMNIGRAPH_IMAGE"; then
-    d="$(mktemp -d)"
-    gate_stubs_make "$d/stub"
-    ok=1
-    for img in "modernrelay/omnigraph-server:v0.13.0" \
-               "modernrelay/omnigraph-server:latest" \
-               "modernrelay/omnigraph-server"; do
-        out="$(gate_stub_run "$d" "OMNIGRAPH_IMAGE=$img" -- bash "$APC_SH" --go D-825 --go-sha "$(_head)" 2>&1)"; rc=$?
-        [[ $rc -eq 2 ]] || { ok=0; echo "[$img] exited $rc: $out" >&2; }
-        [[ "$out" == *"ABORT: image $img "* ]] || { ok=0; echo "[$img] no refusal naming the image: $out" >&2; }
-        [[ "$out" == *"AO-APPLY-CLUSTER-013"* ]] || { ok=0; echo "[$img] refusal lost the port item: $out" >&2; }
-    done
-    [[ ! -s "$d/stub/calls.log" ]] \
-        || { ok=0; echo "a refused run reached a host binary: $(cat "$d/stub/calls.log")" >&2; }
-    rm -rf "$d"
-    if (( ok )); then pass; else fail "apply-cluster accepted an unverifiable or >= 0.13 image"; fi
-fi
-
-if it "D-1038 P4c4: apply-cluster passes an explicit v0.8.1 omnigraph OMNIGRAPH_IMAGE without an ABORT"; then
-    # The 0.8 path stays open: the guard lets the tag through and the run goes on to
-    # its own later logic (the env files, then the stand-in stack) — this asserts only
-    # that the 0.8 image is not refused by its own guard.
-    d="$(mktemp -d)"
-    gate_stubs_make "$d/stub"
-    out="$(gate_stub_run "$d" "$APC_IMG08" -- bash "$APC_SH" --go D-825 --go-sha "$(_head)" 2>&1)"; rc=$?
-    [[ "$out" != *"ABORT: image "* ]] && pass \
-        || fail "the 0.8 image was refused by the 0.13 guard: $out"
-fi
-
-if it "D-1038 P4c4: the apply-cluster twin compact-graphs.ps1 pins the omnigraph 0.13 reference and names the port item"; then
+# ─── D-1038 P4c4: compact-graphs.ps1 pins the 0.13 reference ────
+# compact-graphs.ps1 is an omnigraph-server 0.8.x procedure against the LIVE store. The
+# routing decision (D-1038) is: do NOT port now — pin the IMAGE default to the 0.13
+# reference and refuse anything >= 0.13 (or unverifiable) before a single docker or curl
+# call, naming the production apply path and the port item AO-APPLY-CLUSTER-013.
+if it "D-1038 P4c4: compact-graphs.ps1 pins the omnigraph 0.13 reference and names the port item"; then
     # Static shard: PowerShell batteries belong to the pwsh suite; this host proves the
-    # Windows twin carries the same pin, the same fail-closed message targets and no
-    # leftover 0.8.1 image default.
+    # script carries the pin, the fail-closed message targets and no leftover 0.8.1 image
+    # default.
     ps1="$OG_PY/compact-graphs.ps1"
     problems=""
     grep -qF 'v0.13.0@sha256:f664cab63d746d7f1fb66d51bf2869363b481f094366853c4e7741b5e96645c1' "$ps1" \
@@ -1680,24 +1196,8 @@ if it "omnigraph 0.13 apply-fresh-013: the failure preview goes to stderr and st
     rm -rf "$d"
     [[ -z "$p" ]] && pass || fail "$p"
 fi
-# ─── D-1038 A1/A6: the local reference stack boots 0.13 through those wrappers ───
-# docker-compose.server.yml is the stack an operator runs on their own machine, so the
-# properties that made the rehearsal safe are pinned here statically — no docker, no
-# network, no live root. Three things break silently if they drift: the image digest (a
-# floating tag makes a deployed store untraceable, and 0.8.1 has no lock-release path),
-# the bucket (0.13 writing into a bucket holding 0.8.1 data corrupts both), and the
-# omnigraph-server entrypoint (without start-server-013.sh the retained lock makes
-# `restart: unless-stopped` crash-loop the server forever).
-OMNI_COMPOSE="$ROOT/infra/mcp-servers/docker-compose.server.yml"
+# ─── Shared helpers for the offline-profile cases below ───
 OMNI13_IMAGE="modernrelay/omnigraph-server:v0.13.0@sha256:f664cab63d746d7f1fb66d51bf2869363b481f094366853c4e7741b5e96645c1"
-
-# og13_svc <service> — the service block: its `  name:` header up to the next one.
-# Service keys are indented exactly two spaces, so a 4-space key never matches.
-og13_svc() {
-    awk -v want="  $1:" '
-        /^  [A-Za-z0-9_-]+:/ { inb = ($0 == want) }
-        inb { print }' "$OMNI_COMPOSE"
-}
 
 # og13_tmpfs_paths <block> — the paths listed under the block's `tmpfs:` key, so an
 # assert can name /tmp instead of grepping the word somewhere in the service.
@@ -1723,224 +1223,20 @@ og13_cluster_root() {
     sed -nE 's/^[[:space:]]*-?[[:space:]]*OMNIGRAPH_CLUSTER=([^[:space:]]*).*/\1/p' <<<"$1" | head -1
 }
 
-if it "omnigraph 0.13 compose: the stack pins the digested 0.13 server and boots it through the wrappers"; then
-    problems=""
-    [[ -f "$OMNI_COMPOSE" ]] || problems+=" missing $OMNI_COMPOSE;"
-    if [[ -z "$problems" ]]; then
-        # Exactly three omnigraph-server images — init, server, seed — and every one
-        # of them the digest server-L1 measured for v0.13.0.
-        got="$(grep -cE '^[[:space:]]*image:[[:space:]]*modernrelay/omnigraph-server:' "$OMNI_COMPOSE")"
-        [[ "$got" -eq 3 ]] || problems+=" $got omnigraph-server image lines (want 3);"
-        pinned="$(grep -cF "image: $OMNI13_IMAGE" "$OMNI_COMPOSE")"
-        [[ "$pinned" -eq 3 ]] || problems+=" $pinned lines carry the v0.13.0 digest (want 3);"
-        grep -qF 'v0.8.1' "$OMNI_COMPOSE" && problems+=" a v0.8.1 reference remains;"
-
-        # The server: one container per data root, unlocked at boot, given the 25 s
-        # graceful-shutdown budget plus slack, and mounted read-only for the script.
-        srv="$(og13_svc omnigraph-server)"
-        grep -qF 'entrypoint: ["sh", "/cluster/start-server-013.sh"]' <<<"$srv" \
-            || problems+=" omnigraph-server has no start-server-013.sh entrypoint;"
-        grep -qE '^[[:space:]]*stop_grace_period:[[:space:]]*35s[[:space:]]*$' <<<"$srv" \
-            || problems+=" omnigraph-server has no stop_grace_period: 35s;"
-        grep -qF './cluster:/cluster:ro' <<<"$srv" \
-            || problems+=" omnigraph-server cannot read /cluster/start-server-013.sh (no mount);"
-        grep -qE '^[[:space:]]*restart:[[:space:]]*unless-stopped[[:space:]]*$' <<<"$srv" \
-            || problems+=" omnigraph-server lost its restart policy;"
-
-        # /tmp is RAM and dies with the container. The mirrored wrapper (Server
-        # d37fe8504) writes the S3 credentials to a 0600 curl config under /tmp and
-        # keeps its heartbeat scratch there, so an image-owned or host-backed /tmp
-        # would outlive the run with a credential file sitting in it.
-        srv_tmpfs="$(og13_tmpfs_paths "$srv")"
-        [[ "$srv_tmpfs" == "/tmp" ]] \
-            || problems+=" omnigraph-server tmpfs is [$(printf '%s' "$srv_tmpfs" | tr '\n' ' ')] (want /tmp);"
-
-        # The lease needs its endpoint and credentials on the SERVER service: the
-        # wrapper refuses before its first call without them, and a lease that
-        # silently never runs is the fail-open this whole re-mirror was for.
-        for hkey in AWS_ENDPOINT_URL_S3 AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
-            grep -qE "^[[:space:]]*-?[[:space:]]*${hkey}=" <<<"$srv" \
-                || problems+=" omnigraph-server has no $hkey, so the heartbeat lease cannot run;"
-        done
-
-        # Init: `cluster import --config` is gone in 0.13 — apply-fresh-013.sh decides
-        # fresh vs existing instead, so a re-deploy must never re-apply.
-        init="$(og13_svc omnigraph-init)"
-        grep -qF 'apply-fresh-013.sh' <<<"$init" \
-            || problems+=" omnigraph-init does not run apply-fresh-013.sh;"
-        grep -qF 'cluster import' <<<"$init" \
-            && problems+=" omnigraph-init still calls the removed cluster import;"
-
-        # One root, written twice: the root init applies to is the root the server
-        # boots. Compared as literal strings, not as bucket names — keeping the
-        # bucket but changing the path suffix on one side is a different store.
-        init_root="$(og13_init_root "$init")"
-        srv_root="$(og13_cluster_root "$srv")"
-        [[ -n "$init_root" && -n "$srv_root" ]] \
-            || problems+=" could not read both roots (init [$init_root], server [$srv_root]);"
-        [[ "$init_root" == "$srv_root" ]] \
-            || problems+=" omnigraph-init applies to [$init_root], omnigraph-server boots [$srv_root];"
-
-        # Every bucket default in the file is the 0.13-only bucket; a bare `omnigraph`
-        # default would point 0.13 at the 0.8.1 data.
-        bad="$(grep -oE 'S3_BUCKET:-[A-Za-z0-9_-]+' "$OMNI_COMPOSE" | grep -v '^S3_BUCKET:-omnigraph-013$' | sort -u)"
-        [[ -z "$bad" ]] || problems+=" a non-0.13 bucket default: $(printf '%s' "$bad" | tr '\n' ' ');"
-    fi
-    [[ -z "$problems" ]] && pass || fail "$problems"
-fi
-
-# ─── D-1038 P7e (boot-proof A/B/C): a mirrored MinIO, and a stack that can coexist ──
-# The server-L1 boot proof at ad9eb485 (Addendum 7) brought both profiles up on the
-# 0.13 rehearsal host, but only with scratch patches — three defects in the PUBLIC repo:
-#   A `minio/minio:latest` / `minio/mc:latest` are not pullable on a target host and a
-#     floating tag is untraceable, so each image is a REQUIRED var (the `:?` form refuses
-#     while it is unset) and the example names only the reserved host
-#     registry.example.invalid plus one measured digest. There is no separate mc image —
-#     mc ships inside that minio image at /usr/bin/mc, which is why minio-init overrides
-#     the entrypoint rather than pulling an image that does not exist.
-#   B six hard-coded container_names: a second stack beside a live one cannot come up.
-#     The prefix defaults EMPTY because the operator scripts address these containers BY
-#     NAME (apply-cluster.sh `docker stop omnigraph-server`, dedup-graph.py filters
-#     `name=omnigraph-minio`), so the rendered names stay byte-identical. Service names
-#     (the DNS names on mcp-net) do not change; datadog-agent is not an omnigraph one.
-#   C hard-coded host ports collide on 8080/8090 the same way: a knob each with the old
-#     value as its default, the container-side port and the 127.0.0.1 bind unmoved.
-# Static — no docker, no network, no live root; the boot itself is server-L1's proof.
-OG13_MINIO_SHA="52dfd5c0bbd38d3219f2058c7af216d9f9a27a994b7b5baad09bbd38866015ff"
-OG13_ENV_SHARED="$ROOT/infra/mcp-servers/.env.shared.example"
 OG13_PREFIX_EXPR='${OMNIGRAPH_CONTAINER_PREFIX:-}'
-OG13_CNAME_RE='^[[:space:]]*container_name:[[:space:]]*\$\{OMNIGRAPH_CONTAINER_PREFIX:-\}omnigraph-[A-Za-z0-9_-]+$'
 OG13_MINIO_IMG='    image: ${OMNIGRAPH_MINIO_IMAGE:?set OMNIGRAPH_MINIO_IMAGE in .env.shared (an internally mirrored image reference, see .env.shared.example)}'
 OG13_MC_IMG='    image: "${OMNIGRAPH_MC_IMAGE:?set OMNIGRAPH_MC_IMAGE in .env.shared (the same mirrored minio image: mc ships inside it)}"'
-# The names as they were before this lane — what the empty prefix must still render.
-OG13_OLD_NAMES=(omnigraph-minio omnigraph-minio-init omnigraph-init omnigraph-server omnigraph-seed omnigraph-viewer)
 
-if it "omnigraph 0.13 compose: the MinIO image is required by env, names and host ports overridable"; then
-    problems=""
-    [[ -f "$OMNI_COMPOSE" && -f "$OG13_ENV_SHARED" ]] \
-        || problems+=" missing $OMNI_COMPOSE or $OG13_ENV_SHARED;"
-
-    # A refusal message with a colon in it is a YAML mapping error, and compose reads
-    # the file before it interpolates anything — so the quoted scalar is load-bearing.
-    if [[ -f "$OMNI_COMPOSE" ]]; then
-        parsed=0
-        if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' 2>/dev/null; then
-            python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1], encoding="utf-8"))' \
-                "$OMNI_COMPOSE" 2>/dev/null || problems+=" $OMNI_COMPOSE no longer parses as YAML;"
-            parsed=1
-        elif has_cmd yamllint; then
-            yamllint -d '{extends: relaxed, rules: {line-length: disable}}' "$OMNI_COMPOSE" \
-                >/dev/null 2>&1 || problems+=" yamllint rejected $OMNI_COMPOSE;"
-            parsed=1
-        fi
-        [[ "$parsed" -eq 1 ]] || echo "    no PyYAML and no yamllint: the compose parse check did not run" >&2
-    fi
-
-    # (A) the MinIO image: a required variable, never a name pulled from a public registry.
-    if [[ -f "$OMNI_COMPOSE" ]]; then
-        if grep -qE '^[[:space:]]*image:[[:space:]]*minio/' "$OMNI_COMPOSE"; then
-            problems+=" a minio/* image is still pulled by name;"
-        fi
-        msvc="$(og13_svc minio)"
-        misvc="$(og13_svc minio-init)"
-        [[ "$(grep -cE '^[[:space:]]*image:' <<<"$msvc")" -eq 1 ]] \
-            || problems+=" the minio service has other than one image line;"
-        grep -qxF -- "$OG13_MINIO_IMG" <<<"$msvc" \
-            || problems+=" minio's image line is not the OMNIGRAPH_MINIO_IMAGE :? form;"
-        grep -qxF -- "$OG13_MC_IMG" <<<"$misvc" \
-            || problems+=" minio-init's image line is not the OMNIGRAPH_MC_IMAGE :? form;"
-        # The entrypoint that proves there is no separate mc image — mc inside minio.
-        grep -qF 'mc alias set local http://minio:9000' <<<"$misvc" \
-            || problems+=" minio-init lost its mc alias entrypoint;"
-        grep -qF 'mc mb --ignore-existing' <<<"$misvc" \
-            || problems+=" minio-init lost its bucket-creation entrypoint;"
-
-        # (B) container names: the prefix expression on all six omnigraph services.
-        n_prefixed="$(grep -cE -- "$OG13_CNAME_RE" "$OMNI_COMPOSE")"
-        n_omni="$(sed -nE 's/^[[:space:]]*container_name:[[:space:]]*//p' "$OMNI_COMPOSE" | grep -c 'omnigraph-')"
-        [[ "$n_omni" -eq 6 ]] || problems+=" $n_omni container_name values name an omnigraph- container (want 6);"
-        [[ "$n_prefixed" -eq 6 ]] \
-            || problems+=" only $n_prefixed of them use the \${OMNIGRAPH_CONTAINER_PREFIX:-} form;"
-        grep -qxF -- '    container_name: datadog-agent' "$OMNI_COMPOSE" \
-            || problems+=" datadog-agent's container_name changed (it is not an omnigraph container);"
-        # Unset prefix ⇒ the OLD names, byte for byte, in the same set.
-        rendered="$(sed -nE 's/^[[:space:]]*container_name:[[:space:]]*//p' "$OMNI_COMPOSE" \
-            | while IFS= read -r _v; do printf '%s\n' "${_v#"$OG13_PREFIX_EXPR"}"; done \
-            | grep 'omnigraph-' | sort)"
-        want="$(printf '%s\n' "${OG13_OLD_NAMES[@]}" | sort)"
-        [[ "$rendered" == "$want" ]] \
-            || problems+=" with the prefix unset the names render [$(printf '%s' "$rendered" | tr '\n' ' ')] (want [${OG13_OLD_NAMES[*]}]);"
-
-        # (C) the two host ports: a knob each, old value as default, still loopback.
-        srvp="$(og13_svc omnigraph-server)"
-        vwp="$(og13_svc omnigraph-viewer)"
-        grep -qxF -- '      - "127.0.0.1:${OMNIGRAPH_PORT:-8080}:8080"' <<<"$srvp" \
-            || problems+=" omnigraph-server does not publish \${OMNIGRAPH_PORT:-8080} on 127.0.0.1:8080;"
-        grep -qxF -- '      - "127.0.0.1:${OMNIGRAPH_VIEWER_PORT:-8090}:8090"' <<<"$vwp" \
-            || problems+=" omnigraph-viewer does not publish \${OMNIGRAPH_VIEWER_PORT:-8090} on 127.0.0.1:8090;"
-        if grep -qF -- '"127.0.0.1:8080:8080"' "$OMNI_COMPOSE"; then
-            problems+=" the server host port is still hard-coded;"
-        fi
-        if grep -qF -- '"127.0.0.1:8090:8090"' "$OMNI_COMPOSE"; then
-            problems+=" the viewer host port is still hard-coded;"
-        fi
-        # The MinIO knobs predate this lane; they must survive it.
-        grep -qF -- '"127.0.0.1:${MINIO_API_PORT:-9000}:9000"' "$OMNI_COMPOSE" \
-            || problems+=" the MinIO API port lost its MINIO_API_PORT knob;"
-        grep -qF -- '"127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"' "$OMNI_COMPOSE" \
-            || problems+=" the MinIO console port lost its MINIO_CONSOLE_PORT knob;"
-    fi
-
-    # (A, public-repo half) the example ships the mirror, under the reserved host only.
-    if [[ -f "$OG13_ENV_SHARED" ]]; then
-        grep -qF 'MinIO / mc image' "$OG13_ENV_SHARED" \
-            || problems+=" the example has no 'MinIO / mc image' section;"
-        grep -qF 'mc ships inside the mirrored minio image' "$OG13_ENV_SHARED" \
-            || problems+=" the example never says mc ships inside the mirrored minio image;"
-        mirror_host=""; v_minio=""; v_mc=""
-        for evar in OMNIGRAPH_MINIO_IMAGE OMNIGRAPH_MC_IMAGE; do
-            lines="$(grep -cE "^${evar}=" "$OG13_ENV_SHARED")"
-            [[ "$lines" -eq 1 ]] || { problems+=" $lines ^${evar}= lines in the example (want 1);"; continue; }
-            line="$(grep -E "^${evar}=" "$OG13_ENV_SHARED")"
-            value="${line#*=}"
-            [[ "$value" == *"@sha256:${OG13_MINIO_SHA}" ]] \
-                || problems+=" $evar does not end in the mirrored minio digest @sha256:$OG13_MINIO_SHA;"
-            if [[ "$evar" == OMNIGRAPH_MINIO_IMAGE ]]; then v_minio="$value"; else v_mc="$value"; fi
-            # A real-looking hostname here is a leak: only the reserved placeholder may
-            # appear, and it is the whole host part of the reference.
-            hosts="$(printf '%s\n' "$line" | grep -oE '[A-Za-z0-9._-]+\.[A-Za-z]{2,}' | sort -u | tr '\n' ' ')"
-            [[ "$hosts" == "registry.example.invalid " ]] \
-                || problems+=" $evar names host(s) [$hosts] (want registry.example.invalid only);"
-            mirror_host="${value%%/*}"
-            [[ "$mirror_host" == "registry.example.invalid" ]] \
-                || problems+=" $evar points at [$mirror_host], not the placeholder registry;"
-        done
-        [[ "$v_minio" == "$v_mc" ]] \
-            || problems+=" the two image variables differ — mc has no image of its own, it is the same minio digest;"
-
-        # The three knobs are documented and commented out, so the defaults stand.
-        for cl in '# OMNIGRAPH_CONTAINER_PREFIX=' '# OMNIGRAPH_PORT=8080' '# OMNIGRAPH_VIEWER_PORT=8090'; do
-            grep -qxF -- "$cl" "$OG13_ENV_SHARED" \
-                || problems+=" the example does not document '$cl' commented out;"
-            vname="${cl#'# '}"; vname="${vname%%=*}"
-            if grep -qE "^${vname}=" "$OG13_ENV_SHARED"; then
-                problems+=" the example ships an ACTIVE $vname= line (it must stay commented out so the default applies);"
-            fi
-        done
-    fi
-    [[ -z "$problems" ]] && pass || fail "$problems"
-fi
-
-# ─── D-1038 A1/A6 (P7c): the client's OFFLINE profile boots 0.13 the same way ───
-# docker-compose.client.yml is the same stack shrunk to a developer machine, so it
-# carries the same three measured facts: no `cluster import` in 0.13 (apply-fresh-013.sh
+# ─── D-1038 A1/A6 (P7c): the client's OFFLINE profile boots 0.13 ───
+# docker-compose.client.yml carries a local memory stack for a developer machine, so it
+# carries three measured facts: no `cluster import` in 0.13 (apply-fresh-013.sh
 # decides fresh vs existing), a retained admission lock on every shutdown (so the server
 # entrypoint must be start-server-013.sh or `restart: unless-stopped` crash-loops), and a
 # 0.13 root that never shares a bucket with 0.8.1 data. Static again — no docker, no
 # network, no live root.
 OG13_CLIENT="$ROOT/infra/mcp-servers/docker-compose.client.yml"
 
-# og13_client_svc <service> — the service block, same shape as og13_svc.
+# og13_client_svc <service> — the service block: its `  name:` header up to the next one.
 og13_client_svc() {
     awk -v want="  $1:" '
         /^  [A-Za-z0-9_-]+:/ { inb = ($0 == want) }
@@ -1969,8 +1265,7 @@ if it "omnigraph 0.13 client compose: the offline profile pins the digested imag
         grep -qE '^[[:space:]]*restart:[[:space:]]*unless-stopped[[:space:]]*$' <<<"$srv" \
             || problems+=" omnigraph-local lost its restart policy;"
 
-        # The same three properties as the server file, for the same reasons (the
-        # helpers are defined with the P7b block above): the wrapper's 0600 curl
+        # Three properties: the wrapper's 0600 curl
         # config and its heartbeat scratch live under /tmp, so /tmp is RAM and dies
         # with the container; the lease refuses to run without its endpoint and
         # credentials; and init must apply to the root the server boots.
@@ -2003,7 +1298,7 @@ fi
 
 
 # ─── D-1038 P7e2 (boot-proof A/B/C, client half): the offline stack mirrors MinIO too ──
-# The server file's three scratch patches, for the developer machine. The client's
+# Three scratch patches the boot proof needed. The client's
 # throwaway MinIO is pulled from the internal mirror as a REQUIRED var (compose refuses
 # while it is unset, and mc has no image of its own — it ships inside that minio image,
 # which is why the service overrides the entrypoint instead of pulling a second image);
@@ -2022,7 +1317,7 @@ if it "omnigraph 0.13 client compose: the MinIO image is required by env, names 
     [[ -f "$OG13_CLIENT" && -f "$OG13_ENV_CLIENT" ]] \
         || problems+=" missing $OG13_CLIENT or $OG13_ENV_CLIENT;"
 
-    # Same parse guard as the server file: a refusal message with a colon in it is a YAML
+    # Parse guard: a refusal message with a colon in it is a YAML
     # mapping error, and compose reads the file before it interpolates anything.
     if [[ -f "$OG13_CLIENT" ]]; then
         parsed=0
@@ -2124,9 +1419,9 @@ if it "omnigraph 0.13 env example: S3_BUCKET ships the 0.13 bucket, equal to the
 
         # Same value as the compose default, extracted from both files.
         example_bucket="${want_line#S3_BUCKET=}"
-        compose_bucket="$(grep -oE 'S3_BUCKET:-[A-Za-z0-9_-]+' "$OMNI_COMPOSE" | head -1)"
+        compose_bucket="$(grep -oE 'S3_BUCKET:-[A-Za-z0-9_-]+' "$OG13_CLIENT" | head -1)"
         compose_bucket="${compose_bucket#S3_BUCKET:-}"
-        [[ -n "$compose_bucket" ]] || problems+=" no S3_BUCKET:- default in $OMNI_COMPOSE;"
+        [[ -n "$compose_bucket" ]] || problems+=" no S3_BUCKET:- default in $OG13_CLIENT;"
         [[ "$example_bucket" == "$compose_bucket" ]] \
             || problems+=" the example ($example_bucket) is not the compose default ($compose_bucket);"
     fi

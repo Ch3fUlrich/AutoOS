@@ -117,7 +117,7 @@ Never from a tracked file. The installers keep **one** per-user copy:
   read by a line in `~/.bashrc`/`~/.zshrc` when `OMNIGRAPH_TOKEN` is not
   already set (marker `AutoOS:omnigraph-env-v3`; the versioned tail is what lets
   an older line be recognised and replaced). The value comes from
-  `$OMNIGRAPH_TOKEN`, else from the local `omnigraph-server` container's
+  `$OMNIGRAPH_TOKEN`, else from the local `omnigraph-local` container's (or the older `omnigraph-server`)
   `OMNIGRAPH_SERVER_BEARER_TOKEN`, else stays what the file had.
 - **Windows:** `%USERPROFILE%\.autoos-omnigraph.env` plus the
   `OMNIGRAPH_TOKEN` *user* environment variable (one named variable, read
@@ -349,9 +349,8 @@ Policy bundles in `infra/mcp-servers/cluster/` govern actor permissions across g
 - `cluster.policy.yaml`: server-scoped actions (`graph_list`) for `operators`.
 - `memory.policy.yaml`: full read/write access to the shared `memory` graph.
 - `project-graphs.policy.yaml`: operator access to isolated per-project graphs.
-- `gateway.policy.yaml`: dedicated read-only policy for the AI gateway actor (`gateway`). Allows `[read, invoke_query]` ONLY; refuses every write-class action (`change`, `schema_apply`, `branch_*`, `export`, `load`, `mutate`, `admin`).
-- `users.policy.yaml.example`: multi-user template for per-user graphs (the real `users.policy.yaml` is gitignored).
+- The gateway read-only policy and the multi-user template live with the server side, in the private infrastructure repository.
 
-Policies are wired into `cluster.yaml` under the `policies:` key with `file` and `applies_to` targets (defined by `cluster.schema.json` and demonstrated in `cluster.yaml.example`).
+Policies are wired into `cluster.yaml` under the `policies:` key with `file` and `applies_to` targets (demonstrated in `cluster.yaml.example`).
 Bearer token mapping to actor name lives on the server (`omnigraph-server`), never in this repository.
 Real HTTP 200/403 acceptance happens at the deploy window against `omnigraph-server` (prox); `tests/test_gateway_policy.py` provides the static verification guarantee.

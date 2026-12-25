@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Static guarantees and least-privilege verification for Omnigraph gateway policy.
 
-NOTE: The REAL HTTP 200/403 acceptance happens at the deploy window against
-omnigraph-server (prox); this test is the static guarantee that only read and
-invoke_query actions are granted to the gateway actor, and that no write-class
-actions (or any unlisted actions) are ever permitted.
+The gateway policy itself lives with the server side; this test keeps the policy
+bundles that stay in this checkout (memory, project graphs, cluster) and the reader
+itself under test: exact grants of the workstation and export actors, and no
+write-class action for the gateway or the export actor in any tracked bundle.
 
 Known limits:
 `version: 010` reads as 10 (PyYAML reads octal 8);
@@ -14,7 +14,6 @@ indentation is not tracked (a nested or sibling `actions:` line is seen as a gra
 all of these err toward SEEING more grants, never hiding one.
 """
 import copy
-import json
 import re
 import sys
 import unittest
@@ -22,8 +21,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CLUSTER_DIR = ROOT / "infra" / "mcp-servers" / "cluster"
-GATEWAY_POLICY_PATH = CLUSTER_DIR / "gateway.policy.yaml"
-CLUSTER_SCHEMA_PATH = CLUSTER_DIR / "cluster.schema.json"
 MEMORY_POLICY_PATH = CLUSTER_DIR / "memory.policy.yaml"
 PROJECT_GRAPHS_POLICY_PATH = CLUSTER_DIR / "project-graphs.policy.yaml"
 
@@ -259,53 +256,6 @@ class GatewayPolicyTests(unittest.TestCase):
         "admin", "delete", "drop_graph", "graph_create", "graph_delete", "cluster_restart",
     ]
 
-    def setUp(self):
-        self.assertTrue(GATEWAY_POLICY_PATH.exists(), f"Missing {GATEWAY_POLICY_PATH}")
-        self.raw_text = GATEWAY_POLICY_PATH.read_text(encoding="utf-8")
-        self.bundle = parse_policy_yaml(self.raw_text)
-
-    def test_docstring_states_deploy_window_acceptance(self):
-        """Docstring must state that real 200/403 acceptance happens at deploy window against omnigraph-server."""
-        doc = sys.modules[__name__].__doc__ or ""
-        for expected in ("deploy window", "omnigraph-server", "static guarantee"):
-            self.assertIn(expected, doc)
-
-    def test_header_comments_contract(self):
-        """Header comments must state purpose, token mapping contract, and applies_to."""
-        for expected in ("AI gateway", "bearer token mapping lives on the server by actor NAME, never here", "applies_to"):
-            self.assertIn(expected, self.raw_text)
-
-    def test_required_keys_and_structure(self):
-        """Policy bundle must have required keys: version 1, groups, and rules."""
-        self.assertEqual(self.bundle.get("version"), 1)
-        self.assertIn("groups", self.bundle)
-        self.assertIn("gateway-readers", self.bundle["groups"])
-        self.assertEqual(self.bundle["groups"]["gateway-readers"], ["gateway"])
-
-        self.assertIn("rules", self.bundle)
-        self.assertEqual(len(self.bundle["rules"]), 1)
-        rule = self.bundle["rules"][0]
-        self.assertEqual(rule.get("id"), "gateway-read-only")
-        allow = rule.get("allow", {})
-        self.assertEqual(allow.get("actors"), {"group": "gateway-readers"})
-        self.assertEqual(sorted(allow.get("actions", [])), ["invoke_query", "read"])
-
-    def test_cluster_schema_policies_structure(self):
-        """cluster.schema.json policies structure must describe policy bundles."""
-        self.assertTrue(CLUSTER_SCHEMA_PATH.exists(), f"Missing {CLUSTER_SCHEMA_PATH}")
-        schema = json.loads(CLUSTER_SCHEMA_PATH.read_text(encoding="utf-8"))
-        props = schema.get("properties", {}).get("policies", {})
-        self.assertEqual(props.get("type"), "object")
-        add_props = props.get("additionalProperties", {})
-        self.assertEqual(add_props.get("required"), ["file"])
-        self.assertEqual(add_props.get("properties", {}).get("file", {}).get("type"), "string")
-        self.assertEqual(add_props.get("properties", {}).get("applies_to", {}).get("type"), "array")
-
-    def test_gateway_allowed_read_and_invoke_query(self):
-        """gateway actor is explicitly allowed read and invoke_query."""
-        self.assertTrue(evaluate_permission(self.bundle, "gateway", "read"), "gateway must be allowed 'read'")
-        self.assertTrue(evaluate_permission(self.bundle, "gateway", "invoke_query"), "gateway must be allowed 'invoke_query'")
-
     def _assert_policy_refuses_all_writes(self, bundle: dict, actor: str = "gateway"):
         """Helper to assert that an actor is denied all write actions and unlisted actions."""
         for action in WRITE_CLASS_ACTIONS:
@@ -320,27 +270,6 @@ class GatewayPolicyTests(unittest.TestCase):
                 actions = set(allow.get("actions", []))
                 write_overlap = actions.intersection(WRITE_CLASS_ACTIONS)
                 self.assertEqual(write_overlap, set(), f"Rule {rule.get('id')} grants write action(s) {write_overlap} to {actor}")
-
-    def test_gateway_denied_all_write_class_actions(self):
-        """gateway actor is denied every write-class action."""
-        self._assert_policy_refuses_all_writes(self.bundle, "gateway")
-
-    def test_gateway_denied_unlisted_actions_default_deny(self):
-        """gateway actor is denied any action not listed (default deny)."""
-        unlisted = ["delete", "drop_graph", "execute", "mutate_schema", "cluster_restart", "nonexistent_action", "sudo"]
-        for action in unlisted:
-            self.assertFalse(
-                evaluate_permission(self.bundle, "gateway", action),
-                f"gateway must be DENIED unlisted action '{action}' under default deny",
-            )
-
-    def test_unknown_actor_denied_everything(self):
-        """An unknown actor is denied all actions including read and invoke_query."""
-        for actor in ["unknown", "alice", "bob", "anonymous", "evil"]:
-            self.assertFalse(evaluate_permission(self.bundle, actor, "read"), f"Unknown actor '{actor}' must be denied read")
-            self.assertFalse(evaluate_permission(self.bundle, actor, "invoke_query"), f"Unknown actor '{actor}' must be denied invoke_query")
-            for action in WRITE_CLASS_ACTIONS:
-                self.assertFalse(evaluate_permission(self.bundle, actor, action), f"Unknown actor '{actor}' must be denied '{action}'")
 
     def test_gateway_does_not_appear_in_write_groups_across_all_tracked_policies(self):
         """Across ALL tracked *.policy.yaml files, gateway must never appear in any write-granting group."""
@@ -364,48 +293,6 @@ class GatewayPolicyTests(unittest.TestCase):
                             actors_spec.get("actor"), "gateway",
                             f"In {policy_path.name}, rule '{rule.get('id')}' grants write actions {write_overlap} directly to actor 'gateway'",
                         )
-
-    def test_no_token_looking_strings(self):
-        """The bundle file must not contain token-looking strings (long hex/base64, Bearer secrets)."""
-        patterns = [
-            (r"Bearer\s+[A-Za-z0-9_\-\.]{8,}", "found Bearer token pattern"),
-            (r"\b[0-9a-fA-F]{32,}\b", "found long hex string"),
-            (r"\b[A-Za-z0-9+/]{32,}={0,2}\b", "found long base64 string"),
-            (r"(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,})", "found api token prefix"),
-        ]
-        for pat, desc in patterns:
-            self.assertIsNone(re.search(pat, self.raw_text), f"{desc} in gateway.policy.yaml")
-
-    def test_mutation_proof_adding_change_fails(self):
-        """Mutation proof: adding 'change' to the gateway rule causes the test to fail."""
-        mutated = copy.deepcopy(self.bundle)
-        for rule in mutated.get("rules", []):
-            if rule.get("id") == "gateway-read-only":
-                rule["allow"]["actions"].append("change")
-
-        self.assertTrue(evaluate_permission(mutated, "gateway", "change"), "evaluator should report change as permitted in mutant")
-        with self.assertRaises(AssertionError):
-            self._assert_policy_refuses_all_writes(mutated, "gateway")
-
-    def test_fallback_reader_parses_real_gateway_policy(self):
-        """(1) The fallback reader parses the real gateway.policy.yaml to the expected structure."""
-        fallback_parsed = _read_fallback(self.raw_text)
-        expected = {
-            "version": 1,
-            "groups": {"gateway-readers": ["gateway"]},
-            "rules": [{
-                "id": "gateway-read-only",
-                "allow": {"actors": {"group": "gateway-readers"}, "actions": ["read", "invoke_query"]},
-            }],
-        }
-        self.assertEqual(fallback_parsed, expected)
-        if _UniqueKeySafeLoader is not None:
-            self.assertEqual(fallback_parsed, yaml.load(self.raw_text, Loader=_UniqueKeySafeLoader))
-        for policy_file in sorted(CLUSTER_DIR.glob("*.policy.yaml")):
-            parsed = _read_fallback(policy_file.read_text(encoding="utf-8"))
-            self.assertEqual(parsed.get("version"), 1)
-            self.assertIn("groups", parsed)
-            self.assertIn("rules", parsed)
 
     def test_block_style_actions_raises_value_error(self):
         """(2) A block-style actions list raises ValueError; PyYAML parses it containing change."""

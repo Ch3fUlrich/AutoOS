@@ -2,7 +2,7 @@
 """Populate Decision vector embeddings in the local Omnigraph `memory` graph
 using the LOCAL Ollama container.
 
-See docs/OMNIGRAPH-LOCAL-RUNBOOK.md section 4 for the full rationale. In short,
+In short,
 none of the "obvious" paths work on omnigraph-server v0.8.1:
   * the server does NOT auto-embed on boot;
   * `load --mode merge` of hand-supplied vectors hits a Lance batch error
@@ -12,16 +12,17 @@ none of the "obvious" paths work on omnigraph-server v0.8.1:
 The reliable path, automated here: embed each Decision.rationale against the local
 Ollama, then `load --mode overwrite` the whole graph.
 
-IMPORTANT: `--mode overwrite` REPLACES the entire graph, so pass ALL project seeds
-in one run (e.g. every file in cluster/seed/ that belongs on `main`).
+IMPORTANT: `--mode overwrite` REPLACES the entire graph, so pass ALL the graph's NDJSON
+files (an export of it) in one run. The defaults target the local (offline-profile) stack
+of docker-compose.client.yml: container and network come from ../local-stack.env.
 
-Prereqs: local stack up; `docker exec ollama ollama pull nomic-embed-text`.
+Prereqs: the local stack up (`docker compose ... -f docker-compose.client.yml --profile
+offline up -d`); an Ollama with `nomic-embed-text` pulled.
 
 Example:
   cd infra/mcp-servers
   python scripts/populate-embeddings.py \
-    --seeds cluster/seed/agent-skills.jsonl cluster/seed/site-repo.jsonl \
-            cluster/seed/sibling-analysis-repo.jsonl cluster/seed/finance-repo.jsonl
+    --seeds export/memory.jsonl --go <ref> --go-sha <sha>
 """
 import argparse
 import json
@@ -33,6 +34,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _go_gate import add_go_args, enforce  # noqa: E402
+from _omni_env import LOCAL_NET, LOCAL_SERVER, detect_server  # noqa: E402
 
 
 def embed(ollama, model, text, key="ollama"):
@@ -66,10 +68,12 @@ def main():
     ap.add_argument("--ollama", default="http://localhost:11434")
     ap.add_argument("--model", default="nomic-embed-text")
     ap.add_argument("--graph", default="memory")
-    ap.add_argument("--server", default="http://omnigraph-server:8080",
-                    help="server URL as seen from inside the CLI container")
+    ap.add_argument("--server", default=None,
+                    help="server URL as seen from inside the CLI container "
+                         "(default: the running local server container, current or legacy name)")
     ap.add_argument("--image", default="modernrelay/omnigraph-server:v0.13.0@sha256:f664cab63d746d7f1fb66d51bf2869363b481f094366853c4e7741b5e96645c1")
-    ap.add_argument("--network", default="mcp-server_mcp-net")
+    ap.add_argument("--network", default=None,
+                    help="docker network of the local server (default: from docker inspect)")
     ap.add_argument("--env-shared", default=".env.shared")
     ap.add_argument("--out", default=None, help="embedded NDJSON output path (default: temp)")
     ap.add_argument("--no-load", action="store_true", help="write embedded NDJSON only; skip load")
@@ -82,6 +86,13 @@ def main():
     _root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
     enforce("populate-embeddings.py", "overwrite-load the live omnigraph graph",
             not a.no_load, a.go, a.go_sha, _root, go_offline=a.go_offline)
+    # After the GO gate: a refused run touches no docker. Then ask docker for the live names.
+    if not a.no_load and (a.server is None or a.network is None):
+        _name, _net, _found = detect_server()
+        a.server = a.server or "http://%s:8080" % _name
+        a.network = a.network or _net
+    a.server = a.server or "http://%s:8080" % LOCAL_SERVER
+    a.network = a.network or LOCAL_NET
 
     records, n = [], 0
     for fn in a.seeds:

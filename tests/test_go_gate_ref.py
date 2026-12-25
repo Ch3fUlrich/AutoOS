@@ -2,8 +2,8 @@
 """Tests for infra/mcp-servers/scripts/_go_gate.py: the D-825 GO-ref check.
 
 Fleet rule D-825 lets a live-store or live-gateway run proceed only on an explicit
-judge GO, and the gate is one implementation this module owns: `apply.sh`,
-`apply-cluster.sh` and the PowerShell twins reach it through its `verify-ref`
+judge GO, and the gate is one implementation this module owns: `apply.sh`
+and the PowerShell twins reach it through its `verify-ref`
 command, the omnigraph tools through `enforce`. Checking only the ref's FORMAT was
 the bug — `--go D-1` matched the shape, named nothing, and passed. So the shared
 gate now also proves the ref EXISTS:

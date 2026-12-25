@@ -30,6 +30,8 @@ mcp_root="$(cd "$here/.." && pwd)"
 shared="$mcp_root/.env.shared"
 envfile="$here/.env"
 sync="$here/omnigraph-sync.sh"
+# shellcheck source=local-stack.sh
+. "$here/local-stack.sh"      # LS_*: the local stack's names (one place: ../local-stack.env)
 
 INTERVAL=5
 SCHEDULE=1
@@ -80,20 +82,18 @@ log "read OMNIGRAPH_TOKEN from .env.shared (${#SHARED_TOKEN} chars) -> LOCAL_TOK
 
 # --- 3. derive the docker facts from what is RUNNING, never from a config file ---------
 # The network name differs per host (compose project name + network), and getting it wrong
-# fails QUIETLY: the container starts, DNS for `omnigraph-server` does not resolve.
+# fails QUIETLY: the container starts, DNS for the server container does not resolve.
+# The container is looked up under its current name, then the legacy one (local-stack.sh).
+local_stack_detect
 DET_NET=""
-if command -v docker >/dev/null 2>&1; then
-  DET_NET="$(docker inspect omnigraph-server \
-    --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}' 2>/dev/null \
-    | sed '/^$/d' | head -1 || true)"
-fi
+[ "$LS_FOUND" = 1 ] && DET_NET="$LS_NET"
 if [ -n "$DET_NET" ]; then
-  log "detected docker network from the running container: $DET_NET"
+  log "detected docker network from the running container $LS_NAME: $DET_NET"
 else
-  DET_NET="$(get_existing DOCKER_NET)"; DET_NET="${DET_NET:-mcp-server_mcp-net}"
-  warn "omnigraph-server is not running (or docker is unavailable) — falling back to '$DET_NET'.
+  DET_NET="$(get_existing DOCKER_NET)"; DET_NET="${DET_NET:-$LS_NET_DEFAULT}"
+  warn "$LS_CONTAINER (or the older $LS_LEGACY) is not running (or docker is unavailable) — falling back to '$DET_NET'.
        Start the stack and re-run to have this detected instead of guessed:
-         cd $mcp_root && docker compose --env-file .env.shared --env-file .env.server --env-file ~/.config/autoos/site.env -f docker-compose.server.yml up -d"
+         cd $mcp_root && docker compose --env-file .env.shared --env-file .env.client -f docker-compose.client.yml --profile offline up -d"
 fi
 
 DEVICE_D="$(hostname | tr '[:upper:]' '[:lower:]')"
@@ -109,8 +109,11 @@ CENTRAL_URL="$(pick CENTRAL_URL "$ARG_CENTRAL_URL" "${CENTRAL_URL:-}")"
 CENTRAL_TOKEN="$(pick CENTRAL_TOKEN "$ARG_CENTRAL_TOKEN" "${CENTRAL_TOKEN:-}")"
 LOCAL_TOKEN="$(pick LOCAL_TOKEN "" "$SHARED_TOKEN")"
 LOCAL_URL="$(pick LOCAL_URL "" "http://127.0.0.1:8080")"
-LOCAL_URL_CONTAINER="$(pick LOCAL_URL_CONTAINER "" "http://omnigraph-server:8080")"
+LOCAL_URL_CONTAINER="$(pick LOCAL_URL_CONTAINER "" "$(local_stack_url)")"
 DOCKER_NET="$(pick DOCKER_NET "" "$DET_NET")"
+# A running container is the fact; an older .env may still name the legacy container or a
+# network that no longer exists. What docker answers now beats what the file remembers.
+if [ "$LS_FOUND" = 1 ]; then LOCAL_URL_CONTAINER="$(local_stack_url)"; DOCKER_NET="$LS_NET"; fi
 DEVICE="$(pick DEVICE "" "$DEVICE_D")"
 # Optional. Left empty unless you already set it or export it: guessing a viewer URL would
 # make every sync retry a bogus host. Empty simply means "no attribution".
@@ -188,7 +191,7 @@ LOCAL_URL=$LOCAL_URL
 LOCAL_URL_CONTAINER=$LOCAL_URL_CONTAINER
 LOCAL_TOKEN=$LOCAL_TOKEN
 
-# Docker network hosting omnigraph-server. Detected from the running container, because it
+# Docker network hosting the local server container. Detected from the running container, because it
 # differs per host and a wrong value fails silently (DNS just does not resolve).
 DOCKER_NET=$DOCKER_NET
 
@@ -225,7 +228,7 @@ if DRY_RUN=1 "$sync"; then
 else
   die "dry run FAILED (exit $?). Nothing was scheduled. Fix the above, then re-run.
   Config is written, so re-running is cheap. Common causes:
-    - local stack down       -> docker compose … -f docker-compose.server.yml up -d
+    - local stack down       -> docker compose … -f docker-compose.client.yml --profile offline up -d
     - wrong CENTRAL_TOKEN    -> ./setup-sync.sh --central-token <bearer>
     - central unreachable    -> curl -fsS $CENTRAL_URL/healthz"
 fi

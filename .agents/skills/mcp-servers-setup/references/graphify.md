@@ -11,7 +11,7 @@
 **Usage**:
 ```
 graphify query "what connects the CLI setup to the MCP config?"
-graphify path "apply-cluster.sh" "cluster.yaml"
+graphify path "client-setup.sh" "docker-compose.client.yml"
 ```
 
 **Rule**: Graphify does not replace Serena. Use Serena for symbol-level navigation and Graphify for broader relationship questions when a graph exists.

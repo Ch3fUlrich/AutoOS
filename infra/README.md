@@ -22,8 +22,8 @@ The agent-skills repository is **retired**; AutoOS is now the single home for th
 ## Repo rules for infra/
 
 - **`.env.*.example`** files are tracked as templates with placeholder values
-- **Real environment files** (`.env`, `.env.shared`, `.env.server`, `.env.client`, `.env.local`) are gitignored
-- **`cluster/cluster.yaml`** and **`cluster/seed/`** are gitignored (contain real graph/repo names)
+- **Real environment files** (`.env`, `.env.shared`, `.env.client`, `.env.local`) are gitignored
+- **`cluster/cluster.yaml`** is gitignored (contains real graph/repo names)
 - **Line endings**: LF for shell scripts (`.sh`), Python (`.py`), systemd units (`.service`, `.timer`), Dockerfiles, compose files, JSON, YAML, Markdown; CRLF with UTF-8 BOM for PowerShell (`.ps1`, `.psm1`)
 - **No vendor binaries or installers** — download at runtime from vendor URLs
 - **No secrets** — all real values live in gitignored files or environment variables

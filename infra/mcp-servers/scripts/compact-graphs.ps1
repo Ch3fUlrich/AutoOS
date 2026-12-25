@@ -18,7 +18,7 @@
   (43.5 s for one LIST on the Windows bind-mount store). This is why the server
   thrashes at boot and why a trivial query takes seconds.
 
-  This is NOT what dedup-graph.py fixes. That script collapses nodes that share a
+  This is NOT what the node dedup tool (kept in the private infrastructure repository) fixes. It collapses nodes that share a
   casefolded slug, and it exits 0 without touching the store when there are none
   -- which is the normal case. The bloat is commit history, not duplicate rows.
 
@@ -54,7 +54,7 @@
   ./compact-graphs.ps1 -Graphs agent-skills -Go <ref> -GoSha <sha>
 
 .NOTES
-  Take a logical backup first -- this is the same safety bar dedup-graph.py uses:
+  Take a logical backup first -- this is the same safety bar the node dedup tool uses:
     omnigraph export --server local --graph <g> > <g>.jsonl
   Recovery from one is `omnigraph load --mode overwrite`.
 
@@ -78,7 +78,7 @@ $ErrorActionPreference = 'Stop'
 # carry no omnigraph-http-api header. The default therefore pins the 0.13 reference
 # and the guard refuses every image >= 0.13 (or unverifiable), -DryRun included, before
 # the GO gate and before any docker call. Compacting a 0.8 stack still works with an
-# explicit OMNIGRAPH_IMAGE=v0.8.x. Same rule as dedup-graph.py refuse_unsupported_image.
+# explicit OMNIGRAPH_IMAGE=v0.8.x. Same rule as the node dedup tool's image refusal.
 $Image = if ($env:OMNIGRAPH_IMAGE) { $env:OMNIGRAPH_IMAGE } else { 'modernrelay/omnigraph-server:v0.13.0@sha256:f664cab63d746d7f1fb66d51bf2869363b481f094366853c4e7741b5e96645c1' }
 $ref = $Image.Split('@')[0]              # an @sha256:… digest says nothing about version
 $tag = if ($ref.Contains(':')) { $ref.Substring($ref.LastIndexOf(':') + 1) } else { '' }
@@ -152,18 +152,36 @@ function Get-DirMB($path) {
 }
 
 # --- resolve the live stack rather than assuming it -------------------------
-$net = docker inspect omnigraph-server --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}'
-if (-not $net) { throw "omnigraph-server not found; is the stack up?" }
+# The names of the local stack live in one place (..\local-stack.env, read by local-stack.ps1);
+# the server is looked up under its current name, then the legacy one.
+. (Join-Path $PSScriptRoot '..\omnigraph-setup\local-stack.ps1')
+$srv = Get-LocalStackSetting 'LOCAL_SERVER_CONTAINER'
+$legacySrv = Get-LocalStackSetting 'LOCAL_SERVER_LEGACY_CONTAINER'
+$net = $null
+foreach ($cand in @($srv, $legacySrv)) {
+  # 'Continue' per candidate: 5.1 turns a native command's stderr into a terminating error
+  # under Stop (see invoke-go-gate.ps1), which would end the run before the legacy name is tried.
+  $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try { $got = docker inspect $cand --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}' 2>$null }
+  catch { $got = $null }
+  finally { $ErrorActionPreference = $prevEap }
+  if ($got) { $net = $got; $srv = $cand; break }
+}
+if (-not $net) { throw "$srv not found (nor $legacySrv); is the stack up?" }
 
-$cluster = (docker inspect omnigraph-server --format '{{range .Config.Env}}{{println .}}{{end}}' |
+$cluster = (docker inspect $srv --format '{{range .Config.Env}}{{println .}}{{end}}' |
             Select-String '^OMNIGRAPH_CLUSTER=').ToString().Split('=', 2)[1].Trim()
 
-$dataRoot = docker inspect omnigraph-minio --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}'
+$minio = Get-LocalStackSetting 'LOCAL_MINIO_CONTAINER'
+$prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+try { $minioName = docker inspect $minio --format '{{.Name}}' 2>$null } catch { $minioName = $null } finally { $ErrorActionPreference = $prevEap }
+if (-not $minioName) { $minio = Get-LocalStackSetting 'LOCAL_MINIO_LEGACY_CONTAINER' }
+$dataRoot = docker inspect $minio --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}'
 $graphsDir = Join-Path $dataRoot 'omnigraph\cluster\graphs'
 
 # S3 credentials/endpoint: copy exactly what the server uses.
 $envFile = Join-Path ([System.IO.Path]::GetTempPath()) "og-compact-$PID.env"
-docker inspect omnigraph-server --format '{{range .Config.Env}}{{println .}}{{end}}' |
+docker inspect $srv --format '{{range .Config.Env}}{{println .}}{{end}}' |
   Select-String '^(AWS_|OMNIGRAPH_CLUSTER)' |
   ForEach-Object { $_.ToString() } |
   Set-Content -Path $envFile -Encoding ascii
@@ -184,9 +202,9 @@ foreach ($g in $Graphs) { $before[$g] = Get-DirMB (Join-Path $graphsDir "$g.omni
 try {
   if (-not $DryRun) {
     # MinIO stays up: cleanup talks S3 to it. Only the server pins dataset handles.
-    Write-Host "stopping omnigraph-server, omnigraph-viewer ..."
-    docker stop omnigraph-server omnigraph-viewer | Out-Null
-    $Stopped = @('omnigraph-minio', 'omnigraph-server', 'omnigraph-viewer')
+    Write-Host "stopping $srv ..."
+    docker stop $srv | Out-Null
+    $Stopped = @($minio, $srv)
   }
 
   foreach ($g in $Graphs) {
@@ -205,7 +223,7 @@ finally {
   Remove-Item $envFile -Force -ErrorAction SilentlyContinue
   if ($Stopped) {
     Write-Host "`nrestarting stack ..."
-    docker start omnigraph-server omnigraph-viewer | Out-Null
+    docker start $srv | Out-Null
   }
 }
 

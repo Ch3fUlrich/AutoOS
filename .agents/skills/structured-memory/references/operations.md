@@ -66,7 +66,7 @@ Server: `omnigraph-server` v0.13.0 (migrated from v0.8.1, D-1038) · MCP bridge
    `omnigraph-mcp:latest` → `pull access denied` (the image is on no registry).
 
 0. **Declared ≠ live.** `cluster.yaml` and `memory.pg` are a *declaration*; nothing is
-   real until `scripts/apply-cluster.sh` converges it into the server's state ledger.
+   real until the cluster apply (kept in the private infrastructure repository) converges it into the server's state ledger.
    Verify against the server — `graphs_list` for graphs, `schema_get` for edge types —
    never by reading the config. This is not hypothetical: the declaration went unapplied
    for a long time, so five edge types (`Tracks`, `Affects`, `Addresses`, `Implements`,
@@ -177,7 +177,7 @@ Server: `omnigraph-server` v0.13.0 (migrated from v0.8.1, D-1038) · MCP bridge
      node's dup edges, `delete <Type> where slug=$s` then `load --mode merge` the
      node back with its correct single edges — a fresh load onto an edge-free node
      makes no dups.
-   - **Server-side (bulk):** `infra/mcp-servers/scripts/dedup-graph.py`
+   - **Server-side (bulk):** `dedup-graph.py` (kept in the private infrastructure repository)
      (edge-aware — triggers on node OR edge dups; export → dedup by
      `(type,from,to)` → reset store → overwrite-load). Needs docker on the server
      host; runs hourly by timer on coding.example.internal. Its store wipe is a
@@ -204,7 +204,7 @@ Server: `omnigraph-server` v0.13.0 (migrated from v0.8.1, D-1038) · MCP bridge
 
 10. **Slugs: lowercase kebab-case, stable.** Auto-merge keys on `slug`; a case
    variant (`Finance-Repo` vs `finance-repo`) or drift creates a **duplicate node** it can't
-   collapse on its own (then needs `dedup-graph.py` — 0.8.x only, see rule 7). Reuse
+   collapse on its own (then needs the dedup tool — 0.8.x only, see rule 7). Reuse
    the same slug to make re-writes idempotent.
 
 11. **`load --mode merge` does NOT (re)compute embeddings — merged Decisions go
@@ -247,8 +247,8 @@ Server: `omnigraph-server` v0.13.0 (migrated from v0.8.1, D-1038) · MCP bridge
     fixed (server upgrade, or a supported re-embed path), the options are:
     - **Accept it.** New/edited Decisions are findable by traversal and full-text,
       just not by `nearest()`. Given a graph this small, that is usually fine.
-    - **Rebuild** via `scripts/dedup-graph.py --image
-      modernrelay/omnigraph-server:v0.8.<patch>`, which resets the store and reloads
+    - **Rebuild** via the dedup tool (`--image
+      modernrelay/omnigraph-server:v0.8.<patch>`), which resets the store and reloads
       each graph into an *empty* store — the one load path that works — feeding it
       embedded data. That wipe is a 0.8.x-only procedure: never run it against a 0.13
       stack (a no-argument run aborts by design), where the path is the export/import
@@ -287,7 +287,7 @@ Server: `omnigraph-server` v0.13.0 (migrated from v0.8.1, D-1038) · MCP bridge
 | Change a Decision | new `Decision` + `insert Supersedes {from:new,to:old}`; set old `status: superseded` |
 | Remove a node's dup edges | `delete <Type> where slug=$s` → `load --merge` node + correct edges |
 | Push a repo's memory to central | delete its child nodes on `main` → `load --merge` its fresh subset |
-| Bulk clean dups | 0.8.x only: `scripts/dedup-graph.py --image modernrelay/omnigraph-server:v0.8.<patch>` on the server host; on 0.13 use the export/import migration (Server repo `scripts/omnigraph-migrate-013.py`) |
+| Bulk clean dups | 0.8.x only: the dedup tool `--image modernrelay/omnigraph-server:v0.8.<patch>` on the server host; on 0.13 use the export/import migration (Server repo `scripts/omnigraph-migrate-013.py`) |
 
 See also: [schema.md](schema.md), `infra/mcp-servers/omnigraph-setup/README.md`,
 `docs/REMOTE-SYNC-TEST-PLAN.md`.

@@ -64,7 +64,7 @@
 #   LOCAL_URL(=http://127.0.0.1:8080)        local API as seen from THIS HOST
 #   LOCAL_URL_CONTAINER(=$LOCAL_URL)         local API as seen from INSIDE the CLI
 #                                            container. On Docker Desktop / a compose
-#                                            network this must be http://omnigraph-server:8080
+#                                            network this must be http://omnigraph-local:8080 (the local-stack.env name)
 #                                            — 127.0.0.1 there is the container itself.
 #   GRAPHS(=all graphs central exposes)      "a,b" or "a b"
 #   GRAPH(=memory; legacy single-graph)      honoured only if not 'memory'

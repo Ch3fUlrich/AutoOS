@@ -3,7 +3,7 @@ version: 1
 # Per-project graph bundle. Same operator grant as memory.policy.yaml, but bound
 # (via cluster.yaml `applies_to`) to the isolated per-project graphs. The single
 # `default` actor (the shared bearer token) operates every project graph; add
-# per-user actors here — or better, in users.policy.yaml — to scope access.
+# per-user actors here to scope access.
 groups:
   operators: [default]
   workstation: [workstation]

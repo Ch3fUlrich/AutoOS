@@ -3,8 +3,8 @@
 # MCP client over stdio. Run one `docker run -i --rm` per session (like graphify).
 #
 # Build:  docker build -t omnigraph-mcp:latest infra/mcp-servers/servers/omnigraph-mcp
-# Run:    docker run -i --rm --network mcp-servers_default \
-#           -e OMNIGRAPH_BASE_URL=http://omnigraph-server:8080 \
+# Run:    docker run -i --rm --network mcp-client_client-net \
+#           -e OMNIGRAPH_BASE_URL=http://omnigraph-local:8080 \
 #           -e OMNIGRAPH_GRAPH_ID=memory -e OMNIGRAPH_TOKEN=<token> omnigraph-mcp:latest
 FROM node:22-slim
 # 0.13.0 = the bridge verified against omnigraph-server v0.13.0 (D-1038

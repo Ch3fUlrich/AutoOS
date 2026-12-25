@@ -49,6 +49,7 @@ $mcpRoot  = Split-Path -Parent $here
 $shared   = Join-Path $mcpRoot '.env.shared'
 $envFile  = Join-Path $here '.env'
 $sync     = Join-Path $here 'sync-windows.ps1'
+. (Join-Path $here 'local-stack.ps1')   # the local stack's names (one place: ..\local-stack.env)
 $TaskName = 'Omnigraph Sync'
 
 function Log($m)  { Write-Host "[setup-sync] $m" -ForegroundColor Cyan }
@@ -94,23 +95,20 @@ Log "read OMNIGRAPH_TOKEN from .env.shared ($($sharedToken.Length) chars) -> LOC
 
 # --- 3. derive the docker facts from what is RUNNING, never from a config file ---------
 # The network name differs per host (compose project + network) and a wrong value fails
-# QUIETLY: the container starts and DNS for `omnigraph-server` simply does not resolve.
+# QUIETLY: the container starts and DNS for the server container simply does not resolve.
+# The container is looked up under its current name, then the legacy one (local-stack.ps1).
+$ls = Get-LocalStack
 $detNet = $null
-if (Get-Command docker -ErrorAction SilentlyContinue) {
-  $fmt = '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{println}}{{end}}'
-  $detNet = (& docker inspect omnigraph-server --format $fmt 2>$null |
-             Where-Object { $_.Trim() } | Select-Object -First 1)
-  if ($detNet) { $detNet = $detNet.Trim() }
-}
+if ($ls.Found) { $detNet = $ls.Net }
 if ($detNet) {
-  Log "detected docker network from the running container: $detNet"
+  Log "detected docker network from the running container $($ls.Name): $detNet"
 } else {
-  $detNet = (Get-EnvValue 'DOCKER_NET'); if (-not $detNet) { $detNet = 'mcp-server_mcp-net' }
+  $detNet = (Get-EnvValue 'DOCKER_NET'); if (-not $detNet) { $detNet = $ls.Net }
   Warn @"
-omnigraph-server is not running (or docker is unavailable) — falling back to '$detNet'.
+$($ls.Name) (or the older server container name) is not running (or docker is unavailable) — falling back to '$detNet'.
        Start the stack and re-run to have this detected instead of guessed:
          cd $mcpRoot
-         docker compose --env-file .env.shared --env-file .env.server --env-file $HOME/.config/autoos/site.env -f docker-compose.server.yml up -d
+         docker compose --env-file .env.shared --env-file .env.client -f docker-compose.client.yml --profile offline up -d
 "@
 }
 
@@ -125,9 +123,12 @@ $CENTRAL_URL         = Pick 'CENTRAL_URL'         $CentralUrl   $env:CENTRAL_URL
 $CENTRAL_TOKEN       = Pick 'CENTRAL_TOKEN'       $CentralToken $env:CENTRAL_TOKEN
 $LOCAL_TOKEN         = Pick 'LOCAL_TOKEN'         ''            $sharedToken
 $LOCAL_URL           = Pick 'LOCAL_URL'           ''            'http://127.0.0.1:8080'
-$LOCAL_URL_CONTAINER = Pick 'LOCAL_URL_CONTAINER' ''            'http://omnigraph-server:8080'
+$LOCAL_URL_CONTAINER = Pick 'LOCAL_URL_CONTAINER' ''            $ls.Url
 $DOCKER_NET          = Pick 'DOCKER_NET'          ''            $detNet
 $DEVICE              = Pick 'DEVICE'              ''            $env:COMPUTERNAME.ToLower()
+# A running container is the fact; an older .env may still name the legacy container or a
+# network that no longer exists. What docker answers now beats what the file remembers.
+if ($ls.Found) { $LOCAL_URL_CONTAINER = $ls.Url; $DOCKER_NET = $ls.Net }
 # Optional. Left empty unless already set or exported: guessing a viewer URL would make
 # every sync retry a bogus host. Empty simply means "no attribution".
 $VIEWER_URL          = Pick 'VIEWER_URL'          ''            $env:VIEWER_URL
@@ -227,7 +228,7 @@ LOCAL_URL=$LOCAL_URL
 LOCAL_URL_CONTAINER=$LOCAL_URL_CONTAINER
 LOCAL_TOKEN=$LOCAL_TOKEN
 
-# Docker network hosting omnigraph-server. Detected from the running container, because it
+# Docker network hosting the local server container. Detected from the running container, because it
 # differs per host and a wrong value fails silently (DNS just does not resolve).
 DOCKER_NET=$DOCKER_NET
 
@@ -268,7 +269,7 @@ if ($dryRc -ne 0) {
   Die @"
 dry run FAILED (exit $dryRc). Nothing was scheduled. Fix the above, then re-run.
 Config is written, so re-running is cheap. Common causes:
-  - local stack down     -> docker compose --env-file .env.shared --env-file .env.server --env-file $HOME/.config/autoos/site.env -f docker-compose.server.yml up -d
+  - local stack down     -> docker compose --env-file .env.shared --env-file .env.client -f docker-compose.client.yml --profile offline up -d
   - wrong CENTRAL_TOKEN  -> .\setup-sync.ps1 -CentralToken <bearer>
   - central unreachable  -> curl.exe -fsS $CENTRAL_URL/healthz
 "@
@@ -324,7 +325,7 @@ Write-Host @"
 $netHasServer = $false
 if ($env:OMNIGRAPH_NET) {
   $c = (& docker network inspect $env:OMNIGRAPH_NET --format '{{range .Containers}}{{.Name}} {{end}}' 2>$null)
-  $netHasServer = ($c -match 'omnigraph-server')
+  $netHasServer = ($c -match [regex]::Escape($ls.Name)) -or ($c -match 'omnigraph-server')
 }
 if (-not $env:OMNIGRAPH_TOKEN -or -not $env:OMNIGRAPH_NET -or -not $netHasServer) {
   Write-Host @"
@@ -335,7 +336,7 @@ if (-not $env:OMNIGRAPH_TOKEN -or -not $env:OMNIGRAPH_NET -or -not $netHasServer
   when they are wrong it fails SILENTLY — the bridge starts and memory just never works.
 
     OMNIGRAPH_TOKEN = $(if ($env:OMNIGRAPH_TOKEN) { 'set' } else { 'NOT SET — the bridge will send an empty bearer' })
-    OMNIGRAPH_NET   = $(if ($env:OMNIGRAPH_NET) { "$env:OMNIGRAPH_NET$(if (-not $netHasServer) { '  <-- exists but omnigraph-server is NOT on it' })" } else { "NOT SET — .mcp.json falls back to 'mcp-servers_default', which on THIS machine exists but is EMPTY" })
+    OMNIGRAPH_NET   = $(if ($env:OMNIGRAPH_NET) { "$env:OMNIGRAPH_NET$(if (-not $netHasServer) { '  <-- exists but the local server container is NOT on it' })" } else { "NOT SET — .mcp.json falls back to 'mcp-servers_default', which on THIS machine exists but is EMPTY" })
 
   Fix both (and the rest of the bridge setup) with the sibling script — it also builds the
   omnigraph-mcp image, removes any user-scope override that would silently point every repo
@@ -344,7 +345,7 @@ if (-not $env:OMNIGRAPH_TOKEN -or -not $env:OMNIGRAPH_NET -or -not $netHasServer
     .\setup-agent-memory.ps1 -Check     # diagnose, change nothing
     .\setup-agent-memory.ps1            # fix
 
-  OMNIGRAPH_NET is the DOCKER NETWORK NAME omnigraph-server is attached to — the detected
+  OMNIGRAPH_NET is the DOCKER NETWORK NAME the local server container is attached to — the detected
   value for this host is '$DOCKER_NET'. See SYNC-MANUAL.md ("What OMNIGRAPH_NET is").
   ---------------------------------------------------------------------------------------
 "@
