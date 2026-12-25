@@ -45,10 +45,10 @@ LINK_REWRITE_SLACK = 12
 # at pin time minus at most 2 lines of slack (one re-wrapped link). Counts in
 # the comments are the pin-time values.
 PER_FILE_NONBLANK_FLOORS = {
-    "SKILL.md": 68,                  # 70 non-blank
+    "SKILL.md": 63,                  # 65 non-blank (was 70; the dev-compose warning moved out with the server side)
     "context7.md": 15,               # 17
     "graphify.md": 96,               # 98 (re-pin 2026-10-29, MCPSETUP-WORKTREE-GRAPHIFY)
-    "infrastructure-harbor.md": 40,  # 42
+    "infrastructure-harbor.md": 34,  # 36 (was 42; warning and viewer row removed with the server side)
     "omnigraph.md": 46,              # 48
     "playwright.md": 81,             # 83
     "serena.md": 163,                # 165 (re-pin 2026-10-29, MCPSETUP-WORKTREE-GRAPHIFY: link block removed; was 177)
