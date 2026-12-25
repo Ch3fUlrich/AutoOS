@@ -155,7 +155,7 @@ Memory writes are reviewable like code. For anything risky or large:
    merge → delete, same session. A week-old branch is a yellow flag — and a
    leftover one **blocks `schema apply`**, which refuses to run while any non-main
    branch exists (so a stray `device/<host>` or `mem/…` branch will break
-   `scripts/apply-cluster.sh`).
+   the cluster apply kept in the private infrastructure repository).
 
 **Know that a merged `Decision` is not semantically searchable.** `mode: merge`
 does not compute the `@embed("rationale")` vector — and if you merge a Decision that
@@ -164,8 +164,8 @@ is *dropped* from `nearest()` — not ranked low, absent. On v0.8.1 there is no
 working way to re-embed a populated graph — both `overwrite` and vector-carrying
 `merge` hit a Lance bug (measured on v0.8.1; not re-measured on 0.13) — so this is a
 known limitation, not a step you can just run: the node stays findable by traversal
-and full-text, and a rebuild via `scripts/dedup-graph.py --image
-modernrelay/omnigraph-server:v0.8.<patch>` is the only re-embed path — a 0.8.x-only
+and full-text, and a rebuild via the dedup tool kept in the private infrastructure repository (`--image
+modernrelay/omnigraph-server:v0.8.<patch>`) is the only re-embed path — a 0.8.x-only
 procedure (a no-argument run aborts by design), never to be run on a 0.13 stack,
 where the path is the export/import migration
 (Server repo `scripts/omnigraph-migrate-013.py`). Don't claim semantic search
@@ -255,12 +255,12 @@ nothing to backfill until a schema migration lands it.
   is a `Project` node's satellite — edge it to the `Project` (slug = repo folder
   name) and add relational edges (see "Link richly" above).
 - **Migrate a project off the shared graph** with
-  `infra/mcp-servers/scripts/split-project-graph.py <repo> --apply` (additive: it
+  the split tool kept in the private infrastructure repository (`split-project-graph.py <repo> --apply`) (additive: it
   copies the subgraph and leaves the source intact, so verify before pruning).
-- **Add a new project graph**: `infra/mcp-servers/scripts/add-project-graph.sh
-  <name>` then `./scripts/apply-cluster.sh` (declared in `cluster/cluster.yaml`,
+- **Add a new project graph**: `add-project-graph.sh
+  <name>` then the cluster apply, both kept in the private infrastructure repository (declared in `cluster.yaml`,
   converged into the live cluster with a snapshot + node-count verify).
-- **Seeds** (`cluster/seed/<name>.jsonl`) load into the graph matching the file
+- **Seeds** (`seed/<name>.jsonl` in the private infrastructure repository) load into the graph matching the file
   name, so a rebuild stays isolated — never re-merged. `memory.jsonl` = globals.
 - **Browse any graph**: the viewer's **graph** selector switches between them.
 
@@ -272,8 +272,8 @@ nothing to backfill until a schema migration lands it.
 - **Agents / API** are identified by their **bearer token → named actor**. Give
   each user their own token and a personal graph (e.g. `u-alice`) that only they
   can read/write, plus read-only access to shared `memory`. Scope it with Cedar
-  policy — see `cluster/users.policy.yaml.example`. Minting tokens is an admin /
-  `apply-cluster.sh` step (tokens are cluster secrets, never committed).
+  policy (template kept in the private infrastructure repository). Minting tokens is an admin /
+  cluster-apply step (tokens are cluster secrets, never committed).
 
 ## If Omnigraph is down
 
@@ -285,7 +285,7 @@ and ADRs — and persist once the server is back. Memory is an accelerator, not 
 correctness dependency: a session without it is slower, not wrong. Don't invent a
 side-channel store; that is how memory fragments.
 
-Recovery, in order: the versioned `cluster/seed/*.jsonl` (the boot seeder
+Recovery, in order: the versioned seed files (the boot seeder
 re-merges them), then a `.graph-backup/` NDJSON export, then MinIO's bind-mounted
 store. Those backups are the real insurance — keep them working.
 

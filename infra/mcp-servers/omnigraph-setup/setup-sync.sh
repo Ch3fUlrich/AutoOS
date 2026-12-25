@@ -93,7 +93,7 @@ else
   DET_NET="$(get_existing DOCKER_NET)"; DET_NET="${DET_NET:-mcp-server_mcp-net}"
   warn "omnigraph-server is not running (or docker is unavailable) — falling back to '$DET_NET'.
        Start the stack and re-run to have this detected instead of guessed:
-         cd $mcp_root && docker compose --env-file .env.shared --env-file .env.server --env-file ~/.config/autoos/site.env -f docker-compose.server.yml up -d"
+         cd $mcp_root && docker compose --env-file .env.shared --env-file .env.client -f docker-compose.client.yml --profile offline up -d"
 fi
 
 DEVICE_D="$(hostname | tr '[:upper:]' '[:lower:]')"
@@ -225,7 +225,7 @@ if DRY_RUN=1 "$sync"; then
 else
   die "dry run FAILED (exit $?). Nothing was scheduled. Fix the above, then re-run.
   Config is written, so re-running is cheap. Common causes:
-    - local stack down       -> docker compose … -f docker-compose.server.yml up -d
+    - local stack down       -> docker compose … -f docker-compose.client.yml --profile offline up -d
     - wrong CENTRAL_TOKEN    -> ./setup-sync.sh --central-token <bearer>
     - central unreachable    -> curl -fsS $CENTRAL_URL/healthz"
 fi

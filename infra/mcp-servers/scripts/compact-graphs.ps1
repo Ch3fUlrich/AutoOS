@@ -18,7 +18,7 @@
   (43.5 s for one LIST on the Windows bind-mount store). This is why the server
   thrashes at boot and why a trivial query takes seconds.
 
-  This is NOT what dedup-graph.py fixes. That script collapses nodes that share a
+  This is NOT what the node dedup tool (kept in the private infrastructure repository) fixes. It collapses nodes that share a
   casefolded slug, and it exits 0 without touching the store when there are none
   -- which is the normal case. The bloat is commit history, not duplicate rows.
 
@@ -54,7 +54,7 @@
   ./compact-graphs.ps1 -Graphs agent-skills -Go <ref> -GoSha <sha>
 
 .NOTES
-  Take a logical backup first -- this is the same safety bar dedup-graph.py uses:
+  Take a logical backup first -- this is the same safety bar the node dedup tool uses:
     omnigraph export --server local --graph <g> > <g>.jsonl
   Recovery from one is `omnigraph load --mode overwrite`.
 
@@ -78,7 +78,7 @@ $ErrorActionPreference = 'Stop'
 # carry no omnigraph-http-api header. The default therefore pins the 0.13 reference
 # and the guard refuses every image >= 0.13 (or unverifiable), -DryRun included, before
 # the GO gate and before any docker call. Compacting a 0.8 stack still works with an
-# explicit OMNIGRAPH_IMAGE=v0.8.x. Same rule as dedup-graph.py refuse_unsupported_image.
+# explicit OMNIGRAPH_IMAGE=v0.8.x. Same rule as the node dedup tool's image refusal.
 $Image = if ($env:OMNIGRAPH_IMAGE) { $env:OMNIGRAPH_IMAGE } else { 'modernrelay/omnigraph-server:v0.13.0@sha256:f664cab63d746d7f1fb66d51bf2869363b481f094366853c4e7741b5e96645c1' }
 $ref = $Image.Split('@')[0]              # an @sha256:… digest says nothing about version
 $tag = if ($ref.Contains(':')) { $ref.Substring($ref.LastIndexOf(':') + 1) } else { '' }

@@ -2,7 +2,7 @@
 """Populate Decision vector embeddings in the local Omnigraph `memory` graph
 using the LOCAL Ollama container.
 
-See docs/OMNIGRAPH-LOCAL-RUNBOOK.md section 4 for the full rationale. In short,
+In short,
 none of the "obvious" paths work on omnigraph-server v0.8.1:
   * the server does NOT auto-embed on boot;
   * `load --mode merge` of hand-supplied vectors hits a Lance batch error
@@ -13,15 +13,14 @@ The reliable path, automated here: embed each Decision.rationale against the loc
 Ollama, then `load --mode overwrite` the whole graph.
 
 IMPORTANT: `--mode overwrite` REPLACES the entire graph, so pass ALL project seeds
-in one run (e.g. every file in cluster/seed/ that belongs on `main`).
+in one run (every seed file that belongs on `main`).
 
 Prereqs: local stack up; `docker exec ollama ollama pull nomic-embed-text`.
 
 Example:
   cd infra/mcp-servers
   python scripts/populate-embeddings.py \
-    --seeds cluster/seed/agent-skills.jsonl cluster/seed/site-repo.jsonl \
-            cluster/seed/sibling-analysis-repo.jsonl cluster/seed/finance-repo.jsonl
+    --seeds seed/agent-skills.jsonl seed/site-repo.jsonl
 """
 import argparse
 import json

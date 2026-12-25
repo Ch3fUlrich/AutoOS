@@ -103,7 +103,7 @@ while [[ $# -gt 0 ]]; do
         --go-offline) GO_OFFLINE=1 ;;
         # An unknown flag must never read as "no flags given": without this arm
         # `apply.sh --bogus` fell through to a live run, and a typo'd --go-sha or a
-        # stale --apply was swallowed exactly that way. apply-cluster.sh has always
+        # stale --apply was swallowed exactly that way. the cluster apply tool has always
         # refused unknown arguments; apply.sh now does the same.
         *) echo "apply.sh: unknown argument '$1' (--dry-run --probe --drift [--drift-against registry] [--allow-drift <name>] --go <ref> --go-sha <sha> --go-offline are the flags)." >&2
            exit 2 ;;

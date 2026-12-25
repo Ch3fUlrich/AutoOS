@@ -17,7 +17,7 @@ Nothing here mutates anything — `docker inspect` only.
 import os
 import subprocess
 
-LOCAL_NET = "mcp-server_mcp-net"        # agent-skills docker-compose.server.yml
+LOCAL_NET = "mcp-server_mcp-net"        # the local (offline) stack's historic network name
 LOCAL_MINIO_VOLUME = "mcp-server_omnigraph_minio"
 
 DEFAULT_SITE_ENV = "~/.config/autoos/site.env"

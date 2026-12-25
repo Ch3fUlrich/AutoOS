@@ -78,7 +78,7 @@ if [ -n "$NET" ]; then
 else
   bad "omnigraph-server is not running — the network cannot be detected and the bridge has
      nothing to talk to. Start the stack, then re-run:
-       cd $mcp_root && docker compose --env-file .env.shared --env-file .env.server --env-file ~/.config/autoos/site.env -f docker-compose.server.yml up -d"
+       cd $mcp_root && docker compose --env-file .env.shared --env-file .env.client -f docker-compose.client.yml --profile offline up -d"
 fi
 
 # --- 3. the bridge image (docker form only; on no registry, so it must be built) --------

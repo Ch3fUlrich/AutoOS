@@ -45,26 +45,21 @@ has its own reference file too.
 
 ## Project Initialization
 
-> ⚠️ **Dev vs server compose.** On coding.example.internal the Omnigraph stack is
-> already deployed from `<site-repo>/mcp-servers/docker-compose.yml` (canonical,
-> Dockhand, viewer bound to `0.0.0.0:8090` for Caddy). This repo's
-> `infra/mcp-servers/docker-compose.server.yml` is the **local/dev** variant — it
-> binds `127.0.0.1` and shares the project name `mcp-servers`, so running it on
-> coding.example.internal clobbers the live viewer and takes
-> `omnigraph-ui.example.org` down. On coding.example.internal, manage the stack from
-> the canonical Server compose instead. Use the local/dev variant only for a
-> standalone/dev host.
+> **Server side.** The central Omnigraph stack (server, MinIO, viewer, cluster declaration and
+> store tools) is managed from the owner's private infrastructure repository, not from this
+> checkout. This repo's `infra/mcp-servers/` holds the client part, including the optional
+> local `offline` profile of `docker-compose.client.yml`.
 
 ```bash
 cd ${AGENT_SKILLS_ROOT}/infra/mcp-servers
-docker compose --env-file .env.shared --env-file .env.server --env-file ~/.config/autoos/site.env -f docker-compose.server.yml up -d
-curl -fsS http://localhost:8080/healthz                  # server up
+docker compose --env-file .env.shared --env-file .env.client -f docker-compose.client.yml --profile offline up -d   # optional local memory
+curl -fsS http://localhost:8080/healthz                  # local server up
 python3 scripts/_omni_env.py                             # what stack docker actually has
 ```
 
 ## Recommended Workflow
 
-1. Start the server: `docker compose --env-file .env.shared --env-file .env.server --env-file ~/.config/autoos/site.env -f docker-compose.server.yml up -d`
+1. Reach the memory server (central, or the local `offline` profile of `docker-compose.client.yml`)
 2. Activate Serena project: `mcp_serena_activate_project(project="<absolute path to the repo>")`
 3. Recall memory from Omnigraph (see `skills/structured-memory/SKILL.md`)
 4. Build or refresh Graphify graphs when the repo has a graph target

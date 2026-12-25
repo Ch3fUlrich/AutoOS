@@ -19,7 +19,7 @@ docker info
 docker compose ps
 
 # Check logs
-docker compose --env-file .env.shared --env-file .env.server --env-file ~/.config/autoos/site.env -f docker-compose.server.yml logs omnigraph-server minio
+docker compose --env-file .env.shared --env-file .env.client -f docker-compose.client.yml --profile offline logs
 docker compose logs ollama
 
 # Full restart
@@ -232,9 +232,8 @@ If everything is broken and you want to start fresh:
 ```powershell
 # Stop and remove containers
 cd ${AGENT_SKILLS_ROOT}/infra/mcp-servers
-docker compose --env-file .env.shared --env-file .env.server `
-  --env-file $HOME/.config/autoos/site.env `
-  -f docker-compose.server.yml down
+docker compose --env-file .env.shared --env-file .env.client `
+  -f docker-compose.client.yml --profile offline down
 
 # Remove data (warning: deletes all memories and indices)
 # NOTE: MinIO data is a bind mount (./data/minio) and survives `down -v` —
@@ -249,8 +248,7 @@ uv tool uninstall superpowers-mcp
 Remove-Item $env:USERPROFILE\.codewhale\mcp.json
 
 # Bring the stack back up
-docker compose --env-file .env.shared --env-file .env.server `
-  --env-file $HOME/.config/autoos/site.env `
-  -f docker-compose.server.yml up -d
+docker compose --env-file .env.shared --env-file .env.client `
+  -f docker-compose.client.yml --profile offline up -d
 curl -fsS http://localhost:8080/healthz
 ```

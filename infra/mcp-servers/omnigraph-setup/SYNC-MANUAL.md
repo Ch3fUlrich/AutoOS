@@ -208,7 +208,7 @@ Docker composes the name as `<compose-project>_<network>`, which is why it diffe
 
 | Host | Compose project | `OMNIGRAPH_NET` |
 |---|---|---|
-| local client stack (`docker-compose.server.yml` here) | `mcp-server` | `mcp-server_mcp-net` |
+| local client stack (`docker-compose.client.yml`, profile `offline`) | `mcp-client` | `mcp-client_client-net` |
 | central (`coding.example.internal`, from the Server repo) | `mcp-servers` | `mcp-servers_default` |
 
 Never copy it from a doc — **ask docker**, because only the running container knows:
@@ -362,7 +362,7 @@ curl -s -X POST "$CENTRAL_URL/graphs/<g>/export" -H "Authorization: Bearer $CENT
 
 | Symptom | What it means / do |
 |---|---|
-| `edges` > `distinct edges` | duplicates. **Do not sync into it.** Repair: export → `omnigraph_jsonl.py dedup` → compare against `cluster/seed/<g>.jsonl` → delete every node (edges cascade) → merge-load the deduped export → re-verify. Smallest graph first. |
+| `edges` > `distinct edges` | duplicates. **Do not sync into it.** Repair: export → `omnigraph_jsonl.py dedup` → compare against the central copy → delete every node (edges cascade) → merge-load the deduped export → re-verify. Smallest graph first. |
 | `all columns in a record batch must have the same length` | the Lance bug. The load failed *staged*, so the graph survives — but it can leave Lance HEAD ahead of the manifest, after which **every** load to that graph fails while reads still work. **`docker restart omnigraph-server`** recovers it; no data lost. |
 | `Concurrent modification: table version N already exists` | something pushed an unchanged table. Should not happen now — if it does, `pushset` let an identical node through. |
 | `Connection refused` from the CLI container | `LOCAL_URL_CONTAINER` is wrong (probably `127.0.0.1`). `pull_graph.py` pre-flights this and refuses to purge. |

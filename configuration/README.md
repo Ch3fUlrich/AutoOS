@@ -52,8 +52,8 @@ Copy-Item configuration\api-keys.example.yml configuration\api-keys.yml
 an absent id does; `--go-offline` / `-GoOffline` is the declared exception — the run
 proceeds and logs `GO-OFFLINE: <ref> unverified` as its first line, and `--go-sha`/`-GoSha`
 is still verified against `git rev-parse HEAD`. `apply.sh`, `apply.ps1`,
-`apply-capability-overrides.ps1`, `apply-cluster.sh`, `compact-graphs.ps1`, `dedup-graph.py`,
-`populate-embeddings.py` and `split-project-graph.py` all ask the same implementation,
+`apply-capability-overrides.ps1`, `compact-graphs.ps1` and
+`populate-embeddings.py` (and the cluster tools kept in the private infrastructure repository) all ask the same implementation,
 [`../infra/mcp-servers/scripts/_go_gate.py`](../infra/mcp-servers/scripts/_go_gate.py)
 (PowerShell through `invoke-go-gate.ps1`), so the rule cannot drift between them.
 

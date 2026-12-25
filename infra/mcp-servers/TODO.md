@@ -69,7 +69,7 @@ by switching.
     /mcp add superpowers uvx --from git+https://github.com/erophames/superpowers-mcp superpowers-mcp
     ```
     (`omnigraph` needs `OMNIGRAPH_BASE_URL`/`TOKEN`/`GRAPH_ID` in its `env` —
-    use Option A, or see `servers/omnigraph/README.md#register-the-mcp-bridge`.)
+    use Option A.)
 - [ ] Restart Claude Code
 - [ ] Test: `mcp_serena_find_symbol`, `mcp_omnigraph_query`, `mcp_superpowers_*`
 - [ ] Rollback if broken: restore `settings.json.backup`

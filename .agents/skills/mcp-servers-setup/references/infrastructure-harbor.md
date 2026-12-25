@@ -2,21 +2,15 @@
 
 ## Infrastructure
 
-> ⚠️ **Dev vs server compose.** On coding.example.internal the Omnigraph stack is
-> already deployed from `<site-repo>/mcp-servers/docker-compose.yml` (canonical,
-> Dockhand, viewer bound to `0.0.0.0:8090` for Caddy). This repo's
-> `infra/mcp-servers/docker-compose.server.yml` is the **local/dev** variant — it
-> binds `127.0.0.1` and shares the project name `mcp-servers`, so running it on
-> coding.example.internal clobbers the live viewer and takes
-> `omnigraph-ui.example.org` down. On coding.example.internal, manage the stack from
-> the canonical Server compose instead. Use the local/dev variant only for a
-> standalone/dev host.
+> **Server side.** The central Omnigraph stack (server, MinIO, viewer, cluster declaration and
+> store tools) is managed from the owner's private infrastructure repository, not from this
+> checkout. This repo's `infra/mcp-servers/` holds the client part, including the optional
+> local `offline` profile of `docker-compose.client.yml`.
 
 | Service | Address | Model(s) | Purpose |
 |---------|---------|----------|---------|
 | omnigraph-server | `:8080` | — | The memory graph (bearer-auth; `/healthz` is open) |
 | MinIO | `:9000` API / `:9001` console | — | S3 store backing Omnigraph |
-| omnigraph-viewer | `:8090` | — | Read-only web UI (put Authelia in front if exposed) |
 | Ollama | `:11434` | `nomic-embed-text` (768-dim, CPU-fine) | Embeddings — **optional** |
 | OLLAMA_KEEP_ALIVE=24h | Windows env | — | Keep models in VRAM |
 

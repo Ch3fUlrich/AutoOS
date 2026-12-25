@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Fleet rule D-825 GO gate, shared by the live-omnigraph-store tools in this dir.
 
-A run that MUTATES the live omnigraph store (dedup-graph.py, populate-embeddings.py,
-split-project-graph.py --apply, and — over the network — apply-cluster.sh) proceeds only
+A run that MUTATES the live omnigraph store (populate-embeddings.py, and the cluster
+tools kept in the private infrastructure repository) proceeds only
 on an explicit judge GO. It refuses (exit 2) unless `--go <ref>` names the approving
 artefact AND `--go-sha <sha>` equals `git rev-parse HEAD` of the checkout the tool runs
 from, so the GO covers the exact code being applied. Naming the *shape* of a reference
@@ -27,7 +27,7 @@ first line of the run; the sha bar stays.
 The gate prints `GO: <ref> sha=<sha>` as its first line and runs before any
 docker/token access, so a refused run touches nothing. Read-only runs (a dry run /
 --no-load / no --apply) need no GO and are unchanged; a `--go` there is echoed only.
-This mirrors apply.sh, apply.ps1, apply-capability-overrides.ps1 and apply-cluster.sh —
+This mirrors apply.sh, apply.ps1 and apply-capability-overrides.ps1 —
 see configuration/omniroute/apply.sh for the rule. Those bash/PowerShell gates reach
 THE SAME implementation for both ref bars — shape and existence — through this file's
 `verify-ref` command rather than keeping a second copy of either; what stays theirs is
@@ -284,7 +284,7 @@ def verify_go_ref(ref, root, offline=False, tool="", env=None, flag="--go",
 def enforce(tool, action, mutating, go_ref, go_sha, root, go_offline=False, env=None):
     """Apply fleet rule D-825 for one tool invocation.
 
-    tool        the script name, printed in every message (e.g. 'dedup-graph.py')
+    tool        the script name, printed in every message (e.g. 'populate-embeddings.py')
     action      the live thing a mutating run does ('dedup the live omnigraph store')
     mutating    True when this run changes live store state
     go_ref      the value of --go

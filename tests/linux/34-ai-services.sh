@@ -1772,7 +1772,7 @@ fi
 
 # ─── apply.sh refuses an unknown flag rather than ignoring it ────────────────
 # The arg loop had no `*` arm, so `apply.sh --bogus` parsed as "no flags given" and
-# ran on — silently dropping whatever the flag was meant to prevent (apply-cluster.sh
+# ran on — silently dropping whatever the flag was meant to prevent (the cluster apply tool
 # has refused unknown arguments from the start). A typo'd --go-sha or a stale
 # --apply would be swallowed exactly that way.
 if it "apply.sh: an unknown flag is refused with rc 2 and runs nothing"; then

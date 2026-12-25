@@ -85,7 +85,7 @@ if ($net) {
 omnigraph-server is not running, so the network cannot be detected and the bridge has
      nothing to talk to. Start the stack, then re-run:
        cd $mcpRoot
-       docker compose --env-file .env.shared --env-file .env.server --env-file $HOME/.config/autoos/site.env -f docker-compose.server.yml up -d
+       docker compose --env-file .env.shared --env-file .env.client -f docker-compose.client.yml --profile offline up -d
 "@
 }
 

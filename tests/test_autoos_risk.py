@@ -1089,7 +1089,7 @@ class RealRegistryRuleTests(unittest.TestCase):
         # lane normally touches; each must still read `normal`.
         reg = real_registry()
         for path in (".env.example", "configuration/litellm/.env.example",
-                     "infra/mcp-servers/.env.server.example",
+                     "infra/mcp-servers/.env.client.example",
                      "catalog/llm-models.json", "README.md",
                      "docs/handoff/notes.md", "tests/test_autoos_risk.py",
                      "infra/mcp-servers/servers/x/src/index.ts",

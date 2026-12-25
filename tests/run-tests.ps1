@@ -10546,7 +10546,7 @@ Test-Case 'apply-capability-overrides.ps1 D-825: -DryRun needs no -Go and is unc
 # ─── infra/mcp-servers/scripts/compact-graphs.ps1 D-825 GO gate ───────────────
 # Compaction stops and restarts the live omnigraph-server and rewrites each graph's
 # manifest against the running store, so it is a live converging step (fleet rule D-825)
-# like apply-cluster.sh. The gate runs before any docker call, so a refused run touches
+# like the cluster apply tool. The gate runs before any docker call, so a refused run touches
 # nothing; D-852 puts a stand-in directory first on PATH for every run here, so even a
 # cleared gate (and -DryRun, which reaches the same step) stops at the stand-in docker
 # instead of the host's.

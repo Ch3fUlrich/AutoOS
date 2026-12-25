@@ -190,7 +190,7 @@ def main():
             print(f"[pull:{g}] target restored to its previous state", file=sys.stderr)
         except RuntimeError as exc2:
             print(f"[pull:{g}] !! RESTORE ALSO FAILED: {exc2}\n"
-                  f"[pull:{g}] !! target is EMPTY. Reload from {a.backup} or cluster/seed/{g}.jsonl",
+                  f"[pull:{g}] !! target is EMPTY. Reload from {a.backup}",
                   file=sys.stderr)
         return 3
 

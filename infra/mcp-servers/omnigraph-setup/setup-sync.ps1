@@ -110,7 +110,7 @@ if ($detNet) {
 omnigraph-server is not running (or docker is unavailable) — falling back to '$detNet'.
        Start the stack and re-run to have this detected instead of guessed:
          cd $mcpRoot
-         docker compose --env-file .env.shared --env-file .env.server --env-file $HOME/.config/autoos/site.env -f docker-compose.server.yml up -d
+         docker compose --env-file .env.shared --env-file .env.client -f docker-compose.client.yml --profile offline up -d
 "@
 }
 
@@ -268,7 +268,7 @@ if ($dryRc -ne 0) {
   Die @"
 dry run FAILED (exit $dryRc). Nothing was scheduled. Fix the above, then re-run.
 Config is written, so re-running is cheap. Common causes:
-  - local stack down     -> docker compose --env-file .env.shared --env-file .env.server --env-file $HOME/.config/autoos/site.env -f docker-compose.server.yml up -d
+  - local stack down     -> docker compose --env-file .env.shared --env-file .env.client -f docker-compose.client.yml --profile offline up -d
   - wrong CENTRAL_TOKEN  -> .\setup-sync.ps1 -CentralToken <bearer>
   - central unreachable  -> curl.exe -fsS $CENTRAL_URL/healthz
 "@
